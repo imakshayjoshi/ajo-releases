@@ -1,0 +1,58 @@
+{
+  "release": "v3.9.60",
+  "versionName": "3.9.60",
+  "versionCode": 288,
+  "packageId": "com.ajo.phone",
+  "verifiedAt": "2026-12-09T06:00Z",
+  "apk": "AJO_PHONE.apk",
+  "bytes": 12631086,
+  "sha256": "3f9a1a4f15c8ba5978fc26111f50d824ba81cc360dcda6e8d24c2aa65f4a9041",
+  "signerCertSha256": "f7a37ac822e78ce776013754978a72b86787f7f027ad2478b1ebccddf06613c6",
+  "signerLabel": "Android Debug (debug-signed for in-place 3.9.x update)",
+  "tests": "126/126 pass (npm test)",
+  "identityChecks": {
+    "versionCodeViaApkanalyzer": 288,
+    "versionNameViaApkanalyzer": "3.9.60",
+    "applicationIdViaApkanalyzer": "com.ajo.phone",
+    "signerCertMatchesDebug": true,
+    "builtBundleContainsFixedCopy": true,
+    "builtBundleContainsNoTvEditionCopy": true
+  },
+  "publicReadback": {
+    "manifestPhoneVersion": "3.9.60",
+    "manifestPhoneVersionCode": 288,
+    "manifestPhoneSha256": "3f9a1a4f15c8ba5978fc26111f50d824ba81cc360dcda6e8d24c2aa65f4a9041",
+    "releaseAssetSize": 12631086,
+    "releaseAssetSizeMatches": true,
+    "releaseAssetState": "uploaded",
+    "rangeRequestFirstBytes": "PK\\x03\\x04 (valid APK)",
+    "globalLatestStillTv": "v3.17.59"
+  },
+  "otaClientSim": {
+    "phone_3_9_58_286_seesUpdate": true,
+    "phone_3_9_59_287_seesUpdate": true,
+    "phone_3_9_60_288_seesUpdate": false,
+    "tvClientUnaffected": true,
+    "fireClientUnaffected": true,
+    "phoneNeverAdoptsTvTag": true,
+    "apkUrlPassesAllowlist": true
+  },
+  "copyFixes": [
+    "OtaBanner: '(Android TV Edition)' -> '(Phone Edition)'",
+    "Settings cache line: '1GB RAM Fire TV devices' -> 'this phone'",
+    "Settings Video Pipeline: 'Hardware Direct SurfaceView (Z-MediaOverlay)' -> 'WebView hls.js + embed players'",
+    "Settings Target Architecture: 'Fire OS 5/6/7 / Android TV 5.1+' -> 'Android 7.0+ (API 24) · targetSdk 36'",
+    "MobileHeader alt: 'AJO TV' -> 'AJO'",
+    "SplashScreen alt: 'AJO TV' -> 'AJO'",
+    "main.jsx recovery title: 'AJO TV Recovery' -> 'AJO Recovery'",
+    "TVPlayer native msg: 'Native Player only available on Android / Fire TV' -> 'Hardware playback unavailable in this build — try another server.'"
+  ],
+  "commits": {
+    "releaseRepoApkCommit": "85d4014",
+    "manifestCommit": "70516c4",
+    "phoneTreeCommit": "f82f0b5",
+    "tag": "v3.9.60",
+    "phoneTreeRemote": "imakshayjoshi/ajo-phone"
+  },
+  "deliveryMechanism": "OTA only — OnePlus 7 Pro GM1911 is offline on this network (adb empty, mDNS empty); phone will pick up 3.9.60 on next app launch / visibility / 4h poll."
+}
