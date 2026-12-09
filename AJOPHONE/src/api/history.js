@@ -4,6 +4,8 @@
 
 const HISTORY_KEY = 'ajo_watch_history_v1';
 const FAVORITES_KEY = 'ajo_favorites_v1';
+const LEGACY_WATCHLIST_KEY = 'ajo_watchlist';
+const WATCHLIST_MIGRATED_KEY = 'ajo_watchlist_migrated_v1';
 const FAV_CHANNELS_KEY = 'ajo_fav_channels_v1';
 const SLEEP_TIMER_KEY = 'ajo_sleep_timer_state';
 
@@ -65,8 +67,27 @@ export function matchMediaItem(a, b) {
 // ==========================================
 // WATCH PROGRESS & CONTINUE WATCHING
 // ==========================================
+function episodePosition(item) {
+  const id = String(item?.id || '').match(/^tmdb-ep-\d+-(\d+)-(\d+)/);
+  const episode = Number(item?.episode_number || item?.episode_num || item?.episode || id?.[2]);
+  return episode > 0 ? { season: Number(item?.season_number || item?.season_num || item?.season || id?.[1]) || 1, episode } : null;
+}
+
+function seriesIdentity(item) {
+  return String(item?.series_id || item?.tmdb_id || item?.moviboxId
+    || (String(item?.id || '').match(/^tmdb-ep-(\d+)-/) || [])[1] || item?.id || '');
+}
+
+// Favorites remain title-scoped; watch positions must not leak between episodes.
+export function matchWatchHistoryItem(a, b) {
+  const first = episodePosition(a), second = episodePosition(b);
+  if (first && second && (first.season !== second.season || first.episode !== second.episode)) return false;
+  if ((first || second) && seriesIdentity(a) && seriesIdentity(a) === seriesIdentity(b)) return true;
+  return matchMediaItem(a, b);
+}
+
 export function saveProgress(item, currentTime, duration) {
-  if (!item || !duration || duration <= 0) return;
+  if (!item || !Number.isFinite(currentTime) || !Number.isFinite(duration) || duration <= 0) return;
   const isLive = Boolean(item.is_live || item.type === 'live' || item.year === 'LIVE' || item.category === 'Live TV' || item.category === 'Sports' || item.category === 'News');
   if (isLive) return;
 
@@ -83,13 +104,14 @@ export function saveProgress(item, currentTime, duration) {
 
   try {
     const history = getWatchHistory();
-    const existingIndex = history.findIndex(h => matchMediaItem(h, item));
+    const existingIndex = history.findIndex(h => matchWatchHistoryItem(h, item));
 
     const historyEntry = {
       ...item,
       currentTime: Math.floor(currentTime),
       duration: Math.floor(duration),
       percentage,
+      serverUrl: item?.server?.url || item?.url || '',
       lastWatched: Date.now()
     };
 
@@ -126,7 +148,7 @@ export function getWatchProgress(item) {
   if (isLive) return null;
   try {
     const history = getWatchHistory();
-    const entry = history.find(h => matchMediaItem(h, item));
+    const entry = history.find(h => matchWatchHistoryItem(h, item));
     if (entry && entry.currentTime >= 5 && entry.percentage < 92) {
       return entry;
     }
@@ -138,7 +160,7 @@ export function deleteHistoryItem(item) {
   if (!item) return;
   try {
     const history = getWatchHistory();
-    const filtered = history.filter(h => !matchMediaItem(h, item));
+    const filtered = history.filter(h => !matchWatchHistoryItem(h, item));
     localStorage.setItem(HISTORY_KEY, JSON.stringify(filtered));
     syncContinueToNative();
     if (typeof window !== 'undefined') {
@@ -153,11 +175,41 @@ export function deleteHistoryItem(item) {
 // ==========================================
 export function getFavorites() {
   try {
-    const data = localStorage.getItem(FAVORITES_KEY);
-    return data ? JSON.parse(data) : [];
+    const readArray = key => {
+      try { const value = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : []; }
+      catch { return []; }
+    };
+    const favorites = readArray(FAVORITES_KEY);
+    if (!localStorage.getItem(WATCHLIST_MIGRATED_KEY)) {
+      for (const item of readArray(LEGACY_WATCHLIST_KEY)) {
+        if (!favorites.some(existing => matchMediaItem(existing, item))) favorites.push(item);
+      }
+      // Keep legacy bytes intact. The marker prevents removed items reappearing.
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+      localStorage.setItem(WATCHLIST_MIGRATED_KEY, '1');
+    }
+    return favorites;
   } catch (err) {
     return [];
   }
+}
+
+export function subscribeFavorites(callback) {
+  const refresh = () => callback(getFavorites());
+  const onStorage = event => {
+    if (!event.key || event.key === FAVORITES_KEY || event.key === LEGACY_WATCHLIST_KEY) refresh();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('ajo-favorites-updated', refresh);
+    window.addEventListener('storage', onStorage);
+  }
+  refresh();
+  return () => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('ajo-favorites-updated', refresh);
+      window.removeEventListener('storage', onStorage);
+    }
+  };
 }
 
 export function isFavorite(item) {
@@ -185,6 +237,9 @@ export function toggleFavorite(item) {
     }
 
     localStorage.setItem(FAVORITES_KEY, JSON.stringify(favs));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('ajo-favorites-updated'));
+    }
     return isNowFav;
   } catch (err) {
     console.warn("Failed to toggle favorite:", err);

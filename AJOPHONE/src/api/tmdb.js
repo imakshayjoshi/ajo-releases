@@ -110,8 +110,37 @@ const TMDB_GENRE_MAP = {
   10764: 'Reality', 10765: 'Sci-Fi & Fantasy', 10766: 'Soap',
   10767: 'Talk', 10768: 'War & Politics',
 };
+// v3.17.59: Adult content filter — NEVER show adult/porn items (user rule)
+function isAdultTmdb(item) {
+  if (!item) return false;
+  // TMDB adult flag
+  if (item.adult === true) return true;
+  
+  const title = String(item.title || item.name || '').toLowerCase();
+  const desc = String(item.overview || '').toLowerCase();
+  const allText = [title, desc].join(' ');
+  
+  // Known adult titles/keywords (Indonesian + English)
+  const adultKeywords = [
+    'tante siska', 'tante girang', 'bokep', 'memek', 'kontol', 'ngentot', 'colmek',
+    'porn', 'xxx', 'adult', 'erotic', 'sex', 'nude', 'naked', 'uncensored',
+    'jav', 'av idol', 'hentai', 'ecchi', 'softcore', 'hardcore',
+    'blue film', 'bokep indo', 'video mesum', 'film dewasa',
+    'lonte', 'pelacur', 'sundal', 'binal', 'cabul', 'mesum'
+  ];
+  
+  for (const kw of adultKeywords) {
+    if (allText.includes(kw)) return true;
+  }
+  
+  return false;
+}
+
 export function normalizeTmdb(item, mediaType) {
   if (!item || (!item.title && !item.name)) return null;
+  // v3.17.59: Adult content filter — NEVER show adult/porn items (user rule)
+  if (isAdultTmdb(item)) return null;
+  
   const isTv = mediaType === 'tv' || Boolean(item.first_air_date);
   const title = item.title || item.name || '';
   const date = item.release_date || item.first_air_date || '';
@@ -159,7 +188,8 @@ export async function getTmdbIndianMovies(page = 1) {
   const data = await tmdb('/discover/movie', {
     with_original_language: 'hi',
     sort_by: 'popularity.desc',
-    page
+    page,
+    include_adult: false
   });
   const items = (data?.results || []).map(r => normalizeTmdb(r, 'movie')).filter(Boolean);
   if (items.length) cacheSet(key, items);
@@ -170,7 +200,7 @@ export async function getTmdbTrending(mediaType = 'all', window = 'week') {
   const key = `trend_${mediaType}_${window}`;
   let cached = cacheGet(key);
   if (cached) return cached;
-  const data = await tmdb(`/trending/${mediaType}/${window}`);
+  const data = await tmdb(`/trending/${mediaType}/${window}`, { include_adult: false });
   const items = (data?.results || []).map(r => normalizeTmdb(r, r.media_type || mediaType)).filter(Boolean);
   if (items.length) cacheSet(key, items);
   return items;
@@ -180,7 +210,7 @@ export async function getTmdbCatalog(kind = 'movie', list = 'popular', page = 1)
   const key = `cat_${kind}_${list}_${page}`;
   let cached = cacheGet(key);
   if (cached) return cached;
-  const data = await tmdb(`/discover/${kind}`, { sort_by: `popularity.desc`, page });
+  const data = await tmdb(`/discover/${kind}`, { sort_by: `popularity.desc`, page, include_adult: false });
   const items = (data?.results || []).map(r => normalizeTmdb(r, kind)).filter(Boolean);
   if (items.length) cacheSet(key, items);
   return items;
@@ -221,7 +251,7 @@ export async function getTmdbSimilar(tmdbId, mediaType = 'movie') {
   const key = `sim_${mediaType}_${tmdbId}`;
   let cached = cacheGet(key);
   if (cached) return cached;
-  const data = await tmdb(`/${mediaType}/${tmdbId}/recommendations`);
+  const data = await tmdb(`/${mediaType}/${tmdbId}/recommendations`, { include_adult: false });
   const items = (data?.results || [])
     .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
     .map(r => normalizeTmdb(r, mediaType))

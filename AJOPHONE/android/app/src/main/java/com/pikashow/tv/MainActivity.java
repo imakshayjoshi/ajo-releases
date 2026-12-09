@@ -117,6 +117,9 @@ public class MainActivity extends BridgeActivity {
             }
             settings.setUserAgentString("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36");
 
+            final PhonePlaybackControls playbackControls = new PhonePlaybackControls(this);
+            playbackControls.install(webView);
+
             // 1. Android Native Orientation Interface
             webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
@@ -609,80 +612,9 @@ public class MainActivity extends BridgeActivity {
                 }
             }, "AndroidDownloader");
 
-            // v3.9.28: Movibox native API bridge
-            webView.addJavascriptInterface(new Object() {
-                private static final String[] API_HOSTS = {
-                    "api.inmoviebox.com",
-                    "api.twibida.com",
-                    "api3.aoneroom.com",
-                    "api4.aoneroom.com"
-                };
-
-                @JavascriptInterface
-                public String moviboxGet(final String path, final String params) {
-                    return moviboxRequest("GET", path, params, null);
-                }
-
-                @JavascriptInterface
-                public String moviboxSearch(final String keyword) {
-                    String p = "keyword=" + android.net.Uri.encode(keyword) + "&page=1&perPage=20";
-                    return moviboxRequest("GET", "/search/everyone", p, null);
-                }
-
-                @JavascriptInterface
-                public String moviboxPlayInfo(final String subjectId, final int season, final int episode) {
-                    String p = "subjectId=" + subjectId + "&season=" + season + "&episode=" + episode;
-                    return moviboxRequest("GET", "/subject/play-info/v2", p, null);
-                }
-
-                @JavascriptInterface
-                public String moviboxSubjectDetail(final String subjectId) {
-                    return moviboxRequest("GET", "/subject/get", "subjectId=" + subjectId, null);
-                }
-
-                private String moviboxRequest(String method, String path, String params, String body) {
-                    Exception lastError = null;
-                    for (String host : API_HOSTS) {
-                        try {
-                            String url = "https://" + host + "/wefeed-tv-bff" + path;
-                            if (params != null && !params.isEmpty()) {
-                                url += "?" + params;
-                            }
-                            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-                            conn.setRequestMethod(method);
-                            conn.setConnectTimeout(8000);
-                            conn.setReadTimeout(12000);
-                            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36");
-                            conn.setRequestProperty("Accept", "application/json");
-                            conn.setRequestProperty("Content-Type", "application/json");
-                            conn.setRequestProperty("Origin", "https://movibox.xyz");
-                            conn.setRequestProperty("Referer", "https://movibox.xyz/");
-                            if (body != null && !body.isEmpty()) {
-                                conn.setDoOutput(true);
-                                try (java.io.OutputStream os = conn.getOutputStream()) {
-                                    os.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                                }
-                            }
-                            int code = conn.getResponseCode();
-                            String response;
-                            java.io.InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
-                            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
-                            byte[] buf = new byte[4096];
-                            int len;
-                            while ((len = is.read(buf)) != -1) baos.write(buf, 0, len);
-                            is.close();
-                            response = baos.toString("UTF-8");
-                            if (code >= 200 && code < 300 && response != null && !response.isEmpty()) {
-                                return response;
-                            }
-                            lastError = new Exception("HTTP " + code);
-                        } catch (Exception e) {
-                            lastError = e;
-                        }
-                    }
-                    return "{\"error\":\"" + (lastError != null ? lastError.getMessage().replace("\"", "\\\"") : "unknown") + "\",\"code\":-1}";
-                }
-            }, "MoviboxApi");
+            // v3.9.55: Movibox native API bridge with HMAC-MD5 signing.
+            // Signing algorithm extracted from MovieBox TV APK (GatewayInterceptor).
+            webView.addJavascriptInterface(new MoviboxApi(), "MoviboxApi");
 
             // 3. Suppress All Popups, New Tabs & Ad Redirects natively
             // (v3.3.43: the renderer-crash guard lives in the WebViewClient
@@ -695,6 +627,11 @@ public class MainActivity extends BridgeActivity {
             });
 
             webView.setWebViewClient(new com.getcapacitor.BridgeWebViewClient(getBridge()) {
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    super.onPageFinished(view, url);
+                    playbackControls.injectTrustedBridge(view);
+                }
 
                 @Override
                 public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {

@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './utils/nativePlayer'; // Force execution of side-effects to bind window.__ajoEmbedPreflightResult
 import { initAnalytics, setAnalyticsVersion } from './api/analytics';
+import './mobile-experience.css';
 import { CURRENT_APP_VERSION } from './api/otaUpdate';
 
 // v3.12.74: analytics was defined but never initialized — app_boot events only

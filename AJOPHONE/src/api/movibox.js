@@ -138,41 +138,38 @@ const DIRECT_CDN_HOSTS = /hakunaymatata\.com|aoneroom\.com|macdn\.com/i;
  * On devices WITHOUT the native bridge the URLs come back proxied so the
  * <video> element can actually stream them.
  */
-export async function getMoviboxStreams(item, episodeInfo = null) {
-  if (!PLAY_URL) return []; // v3.17.51: no play endpoint configured
+export async function getMoviboxStreams(item, episodeInfo = null, { signal } = {}) {
+  if (signal?.aborted) return [];
   try {
     const mid = item?.moviboxId || (String(item?.id || '').startsWith('movibox-')
       ? String(item.id).slice('movibox-'.length) : null);
     if (!mid) return [];
-    const se = episodeInfo?.season_number || episodeInfo?.season || 0;
-    const ep = episodeInfo?.episode_number || episodeInfo?.episode || 0;
+    const se = episodeInfo?.season_number || episodeInfo?.season_num || episodeInfo?.season || item?.season_number || 0;
+    const ep = episodeInfo?.episode_number || episodeInfo?.episode_num || episodeInfo?.episode || item?.episode_number || 0;
+    const normalizeStreams = data => {
+      const streams = data?.streams || data?.data?.streams || data?.data || [];
+      return Array.isArray(streams) ? streams.filter(s => s?.url && !s.vipLocked)
+        .map(s => ({ ...s, resolution: Number(s.resolution) > 0 ? Number(s.resolution) : 0,
+          format: s.format || (/\.m3u8(?:[?#]|$)/i.test(s.url) ? 'hls' : 'mp4'), vipLocked: false }))
+        .sort((a, b) => b.resolution - a.resolution) : [];
+    };
     // v3.17.31: native bridge — no VPS proxy, no CORS issues
-    if (hasMoviboxBridge() && window.MoviboxApi.moviboxPlayInfo) {
+    if (typeof window !== 'undefined' && typeof window.MoviboxApi?.moviboxPlayInfo === 'function') {
       const result = window.MoviboxApi.moviboxPlayInfo(String(mid), se, ep);
+      if (signal?.aborted) return [];
       if (result) {
         const data = JSON.parse(result);
         if (data && !data.error) {
-          // Play-info returns streams array
-          const streams = data.streams || data.data?.streams || data.data || [];
-          if (Array.isArray(streams) && streams.length > 0) {
-            return streams
-              .filter(s => s.url && !s.vipLocked)
-              .sort((a, b) => Number(b.resolution || 0) - Number(a.resolution || 0))
-              .map(s => ({
-                resolution: s.resolution || 1080,
-                url: s.url,
-                format: s.format || 'mp4',
-                vipLocked: false,
-              }));
-          }
+          const streams = normalizeStreams(data);
+          if (streams.length) return streams;
         }
       }
     }
-    // Fallback to fetchJson if bridge fails (web dev mode)
+    // A missing optional proxy must not disable a present native bridge.
+    if (!PLAY_URL || signal?.aborted) return [];
     const q = new URLSearchParams({ subjectId: mid, se: String(se), ep: String(ep) });
     const data = await fetchJson(`${PLAY_URL}?${q.toString()}`, 12000);
-    if (!data || !Array.isArray(data.streams)) return [];
-    return data.streams.filter(s => s.url && !s.vipLocked);
+    return signal?.aborted ? [] : normalizeStreams(data);
   } catch {
     return [];
   }

@@ -2215,3 +2215,275 @@ html, body, #root {
   border: 5px solid transparent;
   border-top-color: rgba(0, 187, 127, 0.4);
 }
+
+
+/* ========================================================
+   PHONE (mobile) SHELL
+   Base layer for the Capacitor Android WebView build.
+   The mobile-* components carry most sizing inline (via local
+   `styles` objects), so these rules are the FOUNDATION only:
+   layout, display, position, safe-area + touch targets. Inline
+   styles win wherever they overlap. Tokens are reused from the
+   :root block above (dark cinema palette, teal accent, radii).
+   ======================================================== */
+
+/* --- @keyframes -------------------------------------------------------
+   App.jsx + MobilePlayer.jsx use inline `animation: 'spin 1s linear
+   infinite'`. Without this keyframe the spinner ring is static. */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* --- App shell ---------------------------------------------------------
+   Portrait browse / landscape video. Fills the viewport with no dead
+   space; the header stays pinned and <main> (inline overflowY:auto)
+   is the internal scroller. */
+.mobile-app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse 80% 50% at 50% 0%, rgba(0, 187, 127, 0.06), transparent 60%),
+    var(--bg-main);
+  color: var(--text-primary);
+  font-family: var(--font-family);
+  overflow: hidden;
+  position: relative;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* --- Loading spinner ---------------------------------------------------
+   Base ring; inline width/height/border override per usage. */
+.mobile-spinner {
+  display: block;
+  width: 36px;
+  height: 36px;
+  border: 3px solid rgba(255, 255, 255, 0.15);
+  border-top-color: var(--accent-cyan);
+  border-radius: var(--radius-full);
+  animation: spin 1s linear infinite;
+  flex-shrink: 0;
+}
+
+/* --- Top header --------------------------------------------------------
+   Sticky across the scroll column. Inline already sets position:sticky /
+   top:0 / z-index / bg / border; these are the safe fallbacks. */
+.mobile-top-header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  width: 100%;
+  flex-shrink: 0;
+  background: rgba(15, 17, 23, 0.97);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--fluid-glass-border);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.mobile-header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 52px;
+  padding: 10px 16px;
+}
+
+/* Touch target >= 44x44. Inline sizing on the circular icon buttons
+   (36px) still wins where it sets width/height explicitly. */
+.mobile-header-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.mobile-brand-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+/* --- Bottom navigation -------------------------------------------------
+   Fixed to the bottom edge with a safe-area inset so it never sits under
+   a gesture bar / home indicator. */
+.mobile-bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  background: rgba(11, 14, 20, 0.97);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--fluid-glass-border);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.mobile-bottom-nav-inner {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: space-around;
+  gap: 2px;
+  padding: 6px 4px;
+  max-width: 100%;
+}
+
+.mobile-nav-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 2px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-nav-icon-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+}
+
+/* Active indicator: luminous dot under the icon (matches --glow-a). */
+.mobile-nav-glow-dot {
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--accent-cyan);
+  transform: translateX(-50%);
+  box-shadow: 0 0 8px var(--glow-b), 0 0 12px var(--glow-a);
+}
+
+.mobile-nav-label {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+/* --- Media card --------------------------------------------------------
+   Base min-height + poster treatment. Inline sets the exact width /
+   aspect-ratio (2/3 poster or 16/9 landscape) per variant. */
+.mobile-media-card {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 160px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.2s var(--fluid-ease), opacity 0.2s ease;
+}
+
+/* Poster fills the card with cover + rounded corners; the img already
+   sets object-fit/transition inline, this is the fallback + rounding. */
+.mobile-media-card .mobile-card-poster,
+.mobile-media-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: var(--radius-xs);
+  background: #151c2c;
+}
+
+/* Subtle press/active feedback (touch) — kept gentle so it doesn't fight
+   the inline transform on the poster. */
+.mobile-media-card:active {
+  transform: scale(0.96);
+  opacity: 0.92;
+}
+@media (hover: hover) {
+  .mobile-media-card:hover {
+    transform: scale(1.03);
+  }
+}
+
+/* --- Hero carousel -----------------------------------------------------
+   Relative wrapper, overflow hidden, flex track that slides via
+   transform. Inline sets aspect-ratio (16/9), width %, transition and
+   the --active-index transform; these are the base equivalents. */
+.mobile-hero-carousel {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #0f1014 0%, #06090e 100%);
+  touch-action: pan-y; /* let horizontal swipes drive the track */
+}
+
+.mobile-hero-track {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  transition: transform 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  will-change: transform;
+}
+
+/* --- Player ------------------------------------------------------------
+   Holds an absolutely-laid-out video + overlay controls. Base is
+   position:relative filling its parent; the component overrides to
+   position:fixed + z-index:9999 for true fullscreen. */
+.mobile-player-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-player-error {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  background: var(--bg-main);
+  color: var(--text-primary);
+}
+
+/* v3.9.56: The player scrub bar is only 5px tall — nearly impossible to hit
+   precisely on a phone. Give the container a tall touch hit-area via vertical
+   padding without stretching the visible 5px bar (the bar is a child with its
+   own fixed height). Negative margins cancel the layout shift. */
+.mobile-player-scrub {
+  padding-top: 14px;
+  padding-bottom: 14px;
+  margin-top: -14px;
+  margin-bottom: -6px; /* net 8px below the bar (was marginBottom: 8) */
+  box-sizing: content-box;
+  touch-action: none;
+}

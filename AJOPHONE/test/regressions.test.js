@@ -136,8 +136,8 @@ test('Bug C2: getPairingRoom / setPairingRoom persist correctly', () => {
 // --- v3.12.52 STABILITY REGRESSION TESTS -----------------------------------
 test('v3.9.50: OTA version and code are bumped', async () => {
   const ota = await import('../src/api/otaUpdate.js');
-  assert.equal(ota.CURRENT_APP_VERSION, '3.9.52');
-  assert.equal(ota.CURRENT_VERSION_CODE, 279);
+  assert.equal(ota.CURRENT_APP_VERSION, '3.9.59');
+  assert.equal(ota.CURRENT_VERSION_CODE, 287);
   // v3.12.82: the -androidtv release-tag suffix must never confuse the
   // version compare (the OTA banner silently no-shows if a source wins with a
   // malformed version string).
@@ -170,9 +170,9 @@ test('v3.12.46: Panchayat / TMDB series episode servers point to specific season
   const servers = generateUniversalServers(panchayatSeries, episode);
   assert.ok(servers.length > 0, 'Servers must be generated');
 
-  const vidlink = servers.find(s => s.url.includes('vidlink.pro'));
-  assert.ok(vidlink, 'VidLink server must be present');
-  assert.ok(vidlink.url.includes('/tv/101416/2/3'), `VidLink must point to /tv/101416/2/3, got ${vidlink.url}`);
+  const vidlink = servers.find(s => s.url.includes('nontongo.win'));
+  assert.ok(vidlink, 'NontonGo server must be present');
+  assert.ok(vidlink.url.includes('/tv/101416/2/3'), `NontonGo must point to /tv/101416/2/3, got ${vidlink.url}`);
 
   const autoembed = servers.find(s => s.url.includes('autoembed.co'));
   assert.ok(!autoembed, 'v3.17.19: AutoEmbed removed (dead blank shell)');
@@ -181,9 +181,9 @@ test('v3.12.46: Panchayat / TMDB series episode servers point to specific season
   assert.ok(vidy, 'Vidy server must be present');
   assert.ok(vidy.url.includes('/tv/101416/2/3'), `Vidy must point to /tv/101416/2/3, got ${vidy.url}`);
 
-  const vidsrc = servers.find(s => s.url.includes('vidsrc.pm'));
-  assert.ok(vidsrc, 'VidSrc server must be present');
-  assert.ok(vidsrc.url.includes('/tv/101416/2/3'), `VidSrc must point to /tv/101416/2/3, got ${vidsrc.url}`);
+  const vidsrc = servers.find(s => s.url.includes('vidrift.in'));
+  assert.ok(vidsrc, 'Vidrift server must be present');
+  assert.ok(vidsrc.url.includes('/tv/101416/2/3'), `Vidrift must point to /tv/101416/2/3, got ${vidsrc.url}`);
 });
 
 test('v3.12.38: DASH stream URLs recognized as media streams', () => {
@@ -233,10 +233,10 @@ test('v3.14.2: chain keeps only render-tested-live hosts; dead ones are gone', (
   // dead-that-day (Oct 18 2026 render test) and the apiplayer '12th server'
   // v3.17.49: 2embed.skin re-probed alive Nov 7 2026 (200, 8.7KB, identical
   // payload to 2embed.cc) — removed from the dead list.
-  for (const dead of [/videasy/, /vidbolt/, /filmu/, /cinezo/, /apiplayer\.ru/, /vidjoy/]) {
+  for (const dead of [/videasy/, /vidbolt/, /vidsrc\.pm/, /vidlink\.pro/, /autoembed\.(co|cc)/, /smashystream/, /filmu/, /cinezo/, /apiplayer\.ru/, /vidjoy/]) {
     assert.ok(!urls.some(u => dead.test(u)), `dead host must be absent: ${dead}`);
   }
-  for (const good of [/vidsrc\.pm/, /vidlink\.pro/, /vidrift\.in/, /vidy\.st/]) {
+  for (const good of [/nontongo\.win/, /vidfast\.vc/, /vidy\.st/, /vidrift\.in/]) {
     assert.ok(urls.some(u => good.test(u)), `proven-live host must be present: ${good}`);
   }
   // v3.17.19: autoembed joined the dead list (blank shell, hangs onLoad)

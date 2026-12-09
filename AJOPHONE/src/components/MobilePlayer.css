@@ -1,0 +1,498 @@
+.mobile-player-container {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  overflow: hidden;
+  background: #0f1014;
+  color: #fff;
+  user-select: none;
+  touch-action: manipulation;
+}
+/* v3.17.60: the JSX renders `mobile-player-gesture-surface ajo-player-surface`
+   (NOT mobile-player-surface), so the old absolute-fill rule never matched and
+   the embed iframe rendered at its intrinsic 16:9 height with the player
+   controls floating over dead space below. Match the real class. */
+.ajo-player-surface {
+  position: absolute;
+  inset: 0;
+}
+.mobile-player-surface {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+}
+.ajo-player-video {
+  width: 100%;
+  height: 100%;
+  background: #000;
+}
+.ajo-player-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+.mobile-player-gesture-surface {
+  touch-action: none;
+}
+
+/* Media overlay: buffering */
+.ajo-player-buffering {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #fff;
+  font: 600 14px/1.2 ui-sans-serif, system-ui, sans-serif;
+  pointer-events: none;
+}
+.ajo-player-spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #00bb7f;
+  border-radius: 50%;
+  animation: ajo-spin 1s linear infinite;
+}
+@keyframes ajo-spin { to { transform: rotate(1turn); } }
+
+/* Gesture HUD */
+.ajo-player-gesture-hud {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 150px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: rgba(6, 7, 10, 0.92);
+  color: #fff;
+  font: 600 15px/1.2 ui-sans-serif, system-ui, sans-serif;
+  white-space: pre-line;
+  text-align: center;
+}
+.ajo-player-gesture-meter {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: #4b4e5b;
+  overflow: hidden;
+}
+.ajo-player-gesture-meter > div { height: 100%; background: #00bb7f; }
+
+/* Icons */
+.ajo-player-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(13, 14, 18, 0.68);
+  color: #fff;
+}
+.ajo-player-icon:disabled { opacity: 0.4; }
+.ajo-player-icon:focus-visible,
+.ajo-player-tool:focus-visible,
+.ajo-player-play:focus-visible,
+.ajo-player-transport > button:focus-visible,
+.ajo-player-unlock:focus-visible,
+.ajo-player-choice:focus-visible,
+.ajo-player-secondary:focus-visible,
+.ajo-player-primary:focus-visible,
+.ajo-player-scrub:focus-visible {
+  outline: 3px solid #00bb7f;
+  outline-offset: 2px;
+}
+.mobile-player-container button { cursor: pointer; }
+
+/* Top controls */
+.ajo-player-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 14px;
+  background: linear-gradient(180deg, rgba(6, 7, 10, 0.94) 0%, rgba(6, 7, 10, 0.62) 58%, rgba(6, 7, 10, 0) 100%);
+}
+.ajo-player-title {
+  flex: 1;
+  min-width: 0;
+}
+.ajo-player-title strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 17px;
+  font-weight: 750;
+}
+.ajo-player-title small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #e8e9ee;
+  font-size: 12px;
+}
+.ajo-player-top-actions { display: flex; align-items: center; gap: 6px; }
+
+/* Transport */
+.ajo-player-transport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 52px;
+  pointer-events: none;
+}
+.ajo-player-transport > button {
+  pointer-events: auto;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 0;
+  color: #fff;
+  background: rgba(13, 14, 18, 0.68);
+}
+.ajo-player-transport > button small {
+  position: absolute;
+  bottom: 6px;
+  font: 700 10px/1 ui-sans-serif, system-ui, sans-serif;
+}
+.ajo-player-play {
+  width: 74px !important;
+  height: 74px !important;
+  background: #00bb7f !important;
+  color: #07140f !important;
+}
+
+/* Bottom controls */
+.ajo-player-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 14px calc(env(safe-area-inset-bottom, 0px) + 14px);
+  background: linear-gradient(0deg, rgba(6, 7, 10, 0.96) 0%, rgba(6, 7, 10, 0.76) 65%, rgba(6, 7, 10, 0) 100%);
+}
+.ajo-player-timeline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  font: 650 12px/1 ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.mobile-player-scrub {
+  appearance: none;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+.mobile-player-scrub::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #00bb7f var(--played, 0%), rgba(255, 255, 255, 0.25) var(--played, 0%));
+}
+.mobile-player-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #fff;
+}
+.mobile-player-scrub::-moz-range-track { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.25); }
+.mobile-player-scrub::-moz-range-progress { height: 6px; border-radius: 3px; background: #00bb7f; }
+.mobile-player-scrub::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: #fff; }
+
+.ajo-player-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ajo-player-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 170px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 16, 20, 0.86);
+  color: #fff;
+  font: 650 13px/1.1 ui-sans-serif, system-ui, sans-serif;
+}
+.ajo-player-tool span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ajo-player-tool small {
+  color: #e8e9ee;
+  font-size: 12px;
+}
+
+/* Lock */
+.ajo-player-unlock {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid #00bb7f;
+  border-radius: 999px;
+  background: rgba(6, 7, 10, 0.88);
+  color: #fff;
+  font: 650 14px/1 ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Bottom sheet */
+.ajo-player-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(6, 7, 10, 0.66);
+  display: flex;
+  align-items: flex-end;
+}
+.ajo-player-sheet {
+  width: 100%;
+  max-height: 74%;
+  display: flex;
+  flex-direction: column;
+  background: #0f1014;
+  border-radius: 20px 20px 0 0;
+  overflow: hidden;
+}
+.ajo-player-sheet header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+}
+.ajo-player-sheet h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 750;
+}
+.ajo-player-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 0 10px calc(env(safe-area-inset-bottom, 0px) + 14px);
+}
+.ajo-player-choice,
+.ajo-player-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 50px;
+  padding: 12px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+}
+.ajo-player-choice:hover,
+.ajo-player-setting:hover { background: rgba(255, 255, 255, 0.06); }
+.ajo-player-choice[aria-pressed='true'] {
+  color: #00bb7f;
+  background: rgba(0, 187, 127, 0.12);
+}
+.ajo-player-choice small {
+  display: block;
+  color: #e8e9ee;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.ajo-player-setting span { font: 650 15px/1.2 ui-sans-serif, system-ui, sans-serif; }
+.ajo-player-setting span small {
+  display: block;
+  color: #e8e9ee;
+  font-size: 12px;
+}
+.ajo-player-setting input[type='checkbox'] { width: 22px; height: 22px; accent-color: #00bb7f; flex: none; }
+.ajo-player-setting select { min-height: 40px; border-radius: 8px; border: 1px solid #4b4e5b; color: #fff; background: #1b1d24; font-size: 14px; padding: 6px 8px; }
+.ajo-player-help {
+  margin: 8px 0 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #1b1d24;
+  color: #fff;
+  font-size: 14px;
+}
+.ajo-player-warning { color: #ffd9d9; }
+.ajo-player-volume {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+}
+.ajo-player-volume input { flex: 1; }
+.ajo-player-volume input[type='range'] {
+  appearance: none;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #00bb7f calc(var(--value, 100%) * 1%), #4b4e5b 0);
+}
+.ajo-player-volume span { min-width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Embed capability notice */
+.ajo-player-embed-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #4b4e5b;
+  border-radius: 14px;
+  background: rgba(15, 16, 20, 0.9);
+}
+.ajo-player-embed-notice p { flex: 1 1 260px; margin: 0; font-size: 14px; }
+.ajo-player-embed-notice p strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #00bb7f;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.ajo-player-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #00bb7f;
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  font: 650 14px/1 ui-sans-serif, system-ui, sans-serif;
+}
+.ajo-player-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: #00bb7f;
+  color: #07140f;
+  font: 750 14px/1 ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Error state */
+.mobile-player-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0f1014;
+  z-index: 9999;
+  padding: 20px;
+}
+.ajo-player-error-content {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px;
+  border-radius: 18px;
+  background: #1b1d24;
+  text-align: center;
+  color: #ffb4a8;
+}
+.ajo-player-error-content h2 {
+  margin: 0;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 750;
+}
+.ajo-player-error-content p { margin: 0 0 6px; font-size: 14px; }
+.ajo-player-error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+
+.ajo-player-notice {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 62px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  max-width: min(430px, calc(100% - 28px));
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(6, 7, 10, 0.94);
+  color: #fff;
+  font: 600 14px/1.3 ui-sans-serif, system-ui, sans-serif;
+  text-align: center;
+}
+.ajo-player-top[data-gesture-ignore] {
+  /* Header buttons need a tap target outside the media gesture surface. */
+  pointer-events: auto;
+}
+.ajo-player-sheet header button[aria-label='Close sheet'] { position: relative; }
+.ajo-player-settings-close, .ajo-player-settings-home {
+  position: absolute;
+  top: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+.ajo-player-settings-close { left: 12px; }
+.ajo-player-settings-home { right: 12px; }
+.ajo-player-sheet header { position: relative; padding-top: 54px; }
+.ajo-player-settings-title { margin: 0; text-align: center; font-size: 18px; font-weight: 750; }
+.ajo-player-settings-home[aria-label='Home'] { color: #6de2b3; }
+.ajo-player-sheet header .ajo-player-settings-close { position: absolute; left: 12px; top: 12px; }

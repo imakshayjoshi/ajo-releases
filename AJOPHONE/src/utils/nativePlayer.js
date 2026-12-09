@@ -19,30 +19,23 @@
 // skipped for the native player, and the UI showed "Not supported on TV" for
 // every movie whose mirrors used that path shape.
 //
-// v3.9.1: Added vidsrc.xyz and superembed.stream; aligned with updated EMBED_PATTERNS.
-// v3.12.20: synced with streamingEngines.js; added nontongo, multiembed.
+// v3.17.59 (Dec 1 2026): synced with streamingEngines.js — REMOVED dead:
+// vidlink.pro, vidsrc.pm, autoembed, vidjoy, vidsrc.*, rivestream, apiplayer,
+// smashystream, multiembed, videasy, vidbinge.
+// ADDED: vidy.st, vidrift, anyembed.
 const EMBED_HOST_PATTERNS = [
-  /vidlink\.pro/i,
-  /vidsrc\.pm/i,
-  /autoembed\.co/i,
-  /autoembed\.cc/i,
-  /2embed\.(cc|skin)/i,
-  /vidjoy\.pro/i,
-  /vidsrc\.pro/i,
+  /vidfast\.vc/i,
   /nontongo\.win/i,
-  /videasy\.net/i,
-  /vidsrc/i,
-  /rivestream\.live/i,
-  /apiplayer\.ru/i,
-  /smashystream/i,
-  /multiembed\.mov/i,
+  /vidy\.st/i,
+  /vidrift\.in/i,
+  /2embed\.(cc|skin)/i,
+  /anyembed\.(xyz|cc)/i,
   /\/embed(\/|\?|$)/i,
   /webtor\.io/i,
-  /vidfast\.vc/i,
-  /vidbinge\.dev/i,
 ];
 
 // v3.12.22: expanded dead host list based on live testing Sep 2026
+// v3.17.59 (Dec 1 2026): added dead hosts confirmed non-working
 const DEAD_HOST_PATTERNS = [
   /mainsstreaming\.info/i,
   /localhost/i,
@@ -56,10 +49,18 @@ const DEAD_HOST_PATTERNS = [
   /vidsrc\.xyz/i,
   /vidsrc\.in/i,
   /vidsrc\.pro/i,
+  /vidsrc\.pm/i,
   /apiplayer\.ru/i,
   /multiembed\.mov/i,
   /sus\.stream/i,
   /filmxy\.wafflehacker/i,
+  /vidlink\.pro/i,
+  /autoembed\.(co|cc)/i,
+  /vidjoy\.pro/i,
+  /videasy\.net/i,
+  /vidbinge\.dev/i,
+  /vidbolt\.net/i,
+  /smashystream/i,
 ];
 
 function bridge() {

@@ -1,444 +1,152 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { Play, Star, Calendar, Clock, X, Server, Tv, RotateCcw, Bookmark, Check } from 'lucide-react';
+import { Play, Star, X, Server, Tv, RotateCcw, Bookmark, Check, Download, Share2, ChevronDown, ChevronUp } from 'lucide-react';
 import { getSeriesEpisodes } from '../api/pikashow';
 import { getTmdbEpisodes } from '../api/tmdb';
 import { generateUniversalServers } from '../utils/streamingEngines';
-import { hasNativePlayer, playInNativePlayer } from '../utils/nativePlayer';
-import { getWatchHistory, deleteHistoryItem, getWatchProgress, isFavorite, toggleFavorite } from '../api/history';
+import { hasNativePlayer } from '../utils/nativePlayer';
+import { deleteHistoryItem, getWatchProgress, isFavorite, toggleFavorite } from '../api/history';
+import { mediaTitle, mediaArtwork, mediaYear, mediaRating, mediaRuntime, genreNames, knownSeasons, resumeEpisode } from '../utils/mediaPresentation';
 
 function formatTime(seconds) {
-  if (!seconds || isNaN(seconds) || !isFinite(seconds)) return '00:00';
-  const total = Math.floor(seconds);
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) {
-    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const total=Math.max(0,Math.floor(Number(seconds)||0));
+  if(!Number.isFinite(total))return '0:00';
+  const h=Math.floor(total/3600),m=Math.floor(total/60)%60,s=String(total%60).padStart(2,'0');
+  return h?`${h}:${String(m).padStart(2,'0')}:${s}`:`${m}:${s}`;
 }
-
-// v3.17.52: the null gate lives in this wrapper so the inner component's hook
-// order is unconditional (an item->null flip mid-mount used to be a latent
-// Rules-of-Hooks crash).
 export function MediaDetailsModal(props) {
-  if (!props.item) return null;
-  return <MediaDetailsModalInner {...props} />;
+  if(!props.item)return null;
+  return <MediaDetailsModalInner {...props}/>;
 }
+function MediaDetailsModalInner({item,onClose,onStartPlayback,onDownload}) {
+  const title=mediaTitle(item),poster=mediaArtwork(item),year=mediaYear(item),rating=mediaRating(item),genres=genreNames(item);
+  const backdrop=[item.backdrop_url,item.backdrop].find(v=>typeof v==='string'&&v&&v!==poster)||'';
+  const isSeries=['series','serial','tv'].includes(item.type)||['serials','series'].includes(item.category)||item.media_type==='tv';
+  const isLive=Boolean(item.is_live||item.type==='live'||item.year==='LIVE');
+  const progress=useMemo(()=>getWatchProgress(item),[item]);
+  const initialSeason=Number(progress?.season_number||progress?.season||item.season_number||item.season||1);
+  const [selectedSeason,setSelectedSeason]=useState(initialSeason);
+  const [episodes,setEpisodes]=useState([]),[loadingEpisodes,setLoadingEpisodes]=useState(isSeries),[episodeError,setEpisodeError]=useState('');
+  const [selectedServer,setSelectedServer]=useState(0),[language,setLanguage]=useState('all'),[showServerMenu,setShowServerMenu]=useState(false);
+  const [inWatchlist,setInWatchlist]=useState(()=>isFavorite(item)),[expanded,setExpanded]=useState(false),[status,setStatus]=useState(''),[downloading,setDownloading]=useState(false);
+  const [artFailed,setArtFailed]=useState(false),[backdropFailed,setBackdropFailed]=useState(false);
+  const watchBtnRef=useRef(null),dialogRef=useRef(null);
+  const seasons=knownSeasons(item,progress);
+  const canResume=Boolean(progress&&(!isSeries||Number(progress.season_number||progress.season||1)===selectedSeason));
+  const servers=useMemo(()=>generateUniversalServers(item),[item]);
+  const languageOf=s=>`${s.name||''} ${s.language||''} ${s.url||''}`;
+  const hindi=servers.filter(s=>/hindi|lang=hi\b|audio=hi\b/i.test(languageOf(s)));
+  const english=servers.filter(s=>/english|lang=en\b|audio=en\b/i.test(languageOf(s)));
+  const filteredServers=language==='hi'?hindi:language==='en'?english:servers;
+  const description=typeof item.description==='string'&&item.description.trim()?item.description.trim():typeof item.overview==='string'?item.overview.trim():'';
+  const duration=mediaRuntime(item);
 
-function MediaDetailsModalInner({ item, onClose, onStartPlayback }) {
-  const [episodes, setEpisodes] = useState([]);
-  const [loadingEpisodes, setLoadingEpisodes] = useState(false);
-  const [selectedServer, setSelectedServer] = useState(0);
-  const [selectedSeason, setSelectedSeason] = useState(1);
-
-  const title = typeof item.title_en === 'string' && item.title_en
-    ? item.title_en
-    : typeof item.title === 'string' && item.title
-    ? item.title
-    : typeof item.name === 'string' && item.name
-    ? item.name
-    : 'Untitled';
-
-  const poster = typeof item.poster_url === 'string' && item.poster_url
-    ? item.poster_url
-    : typeof item.poster === 'string' && item.poster
-    ? item.poster
-    : '';
-
-  const year = typeof item.year === 'string' || typeof item.year === 'number' ? String(item.year) : '2024';
-  const duration = typeof item.duration === 'string' || typeof item.duration === 'number' ? `${item.duration} min` : 'HD';
-
-  let rating = '8.5';
-  if (typeof item.rating === 'string' || typeof item.rating === 'number') {
-    rating = String(item.rating);
-  } else if (typeof item.ratings === 'object' && item.ratings !== null) {
-    rating = String(item.ratings.imdb || item.ratings.kinopoisk || '8.5');
-  }
-
-  const description = typeof item.description === 'string' && item.description.trim()
-    ? item.description
-    : 'Enjoy streaming in crystal clear High Definition with multi-language audio support.';
-
-  const isSeries = item.category === 'serials' || item.type === 'series' || item.type === 'serial';
-  const isLive = item?.is_live || item?.type === 'live' || item?.year === 'LIVE';
-
-  const watchProgress = useMemo(() => {
-    return getWatchProgress(item);
-  }, [item]);
-
-  const [audioLang, setAudioLang] = useState('all');
-  const [inWatchlist, setInWatchlist] = useState(() => isFavorite(item));
-
-  useEffect(() => {
-    setInWatchlist(isFavorite(item));
-  }, [item]);
-
-  // v3.17.52: a new item in the same mounted instance must not inherit the old
-  // selection — an index beyond the new filteredServers passed srv=null.
-  useEffect(() => {
-    setSelectedServer(0);
-    setSelectedSeason(1);
-    setAudioLang('all');
-  }, [item]);
-
-  const handleToggleWatchlist = (e) => {
-    if (e && e.stopPropagation) e.stopPropagation();
-    const next = toggleFavorite(item);
-    setInWatchlist(next);
-    window.dispatchEvent(new Event('storage'));
-  };
-
-  // Compute available servers
-  const servers = useMemo(() => {
-    return generateUniversalServers(item);
-  }, [item]);
-
-  const filteredServers = useMemo(() => {
-    if (audioLang === 'hi') {
-      const hi = servers.filter(s => (s.name || '').includes('Hindi') || (s.name || '').includes('Multi') || (s.url || '').includes('lang=hi') || (s.url || '').includes('audio=hi'));
-      return hi.length > 0 ? hi : servers;
-    }
-    if (audioLang === 'en') {
-      const en = servers.filter(s => !(s.name || '').includes('Hindi') && !(s.url || '').includes('lang=hi'));
-      return en.length > 0 ? en : servers;
-    }
-    return servers;
-  }, [servers, audioLang]);
-
-  // Load episodes if TV series
-  useEffect(() => {
-    if (!(isSeries && item)) return;
-    // v3.17.52: clear the previous title's episodes immediately (they used to
-    // render under the new item until the fetch landed) and cancel late writes
-    // from a superseded season/item fetch.
-    let cancelled = false;
-    setEpisodes([]);
-    setLoadingEpisodes(true);
-    const done = (eps) => {
-      if (cancelled) return;
-      setEpisodes(eps || []);
-      setLoadingEpisodes(false);
+  useEffect(()=>{
+    setSelectedSeason(Number(progress?.season_number||progress?.season||item.season_number||item.season||1));
+    setSelectedServer(0);setLanguage('all');setShowServerMenu(false);setInWatchlist(isFavorite(item));setStatus('');setExpanded(false);setArtFailed(false);setBackdropFailed(false);
+  },[item,progress]);
+  useEffect(()=>{
+    const previous=document.activeElement;
+    const timer=setTimeout(()=>watchBtnRef.current?.focus({preventScroll:true}),50);
+    return()=>{clearTimeout(timer);if(previous?.isConnected)previous.focus?.({preventScroll:true});};
+  },[]);
+  useEffect(()=>{
+    if(!isSeries){setEpisodes([]);setLoadingEpisodes(false);return;}
+    let cancelled=false;
+    setEpisodes([]);setEpisodeError('');setLoadingEpisodes(true);
+    let tmdbId=item.tmdb_id;
+    if(!tmdbId&&typeof item.id==='string'&&item.id.startsWith('tmdb-'))tmdbId=item.id.match(/(\d+)$/)?.[1];
+    const finish=rows=>{
+      if(cancelled)return;
+      const clean=(Array.isArray(rows)?rows:[]).filter(ep=>Number(ep.season_number||ep.season_num||ep.season||selectedSeason)===selectedSeason);
+      setEpisodes(clean);setLoadingEpisodes(false);
+      if(!clean.length)setEpisodeError('No episodes were returned for this season. Try another source or season.');
     };
-    const fail = () => { if (!cancelled) setLoadingEpisodes(false); };
-    let tmdbId = item.tmdb_id;
-    if (!tmdbId && typeof item.id === 'string' && item.id.startsWith('tmdb-')) {
-      const parts = item.id.split('-');
-      const candidate = parts[parts.length - 1];
-      if (/^\d+$/.test(candidate)) tmdbId = Number(candidate);
+    const fallback=()=>getSeriesEpisodes(item.id).then(finish).catch(()=>{if(!cancelled){setEpisodeError('Episodes could not load. Try again or choose another season.');setLoadingEpisodes(false);}});
+    if(tmdbId)getTmdbEpisodes(tmdbId,selectedSeason).then(rows=>rows?.length?finish(rows):fallback()).catch(fallback);else fallback();
+    return()=>{cancelled=true;};
+  },[item,isSeries,selectedSeason]);
+
+  function handlePlay(episodeItem=null,episodeIndex=0,specificServer=null) {
+    const chosen=episodeItem?{episode:episodeItem,index:episodeIndex}:resumeEpisode(episodes,canResume?progress:null,selectedSeason);
+    const ep=isSeries?chosen.episode:null;
+    let targetItem=item;
+    if(ep){
+      const season=Number(ep.season_number||ep.season_num||ep.season||selectedSeason),number=Number(ep.episode_number||ep.episode_num||ep.episode||chosen.index+1);
+      // Episode sources must not inherit another episode's direct stream.
+      const base={...item};for(const key of ['player','players','url','file','stream_url','streamUrl','hls','mp4','m3u8'])delete base[key];
+      targetItem={...base,...ep,series_id:item.series_id||item.id,series_title:item.series_title||title,
+        title:`${item.series_title||title} - S${season}E${number}${ep.name&&!/^Episode\b/i.test(ep.name)?`: ${ep.name}`:''}`,
+        title_en:'',season,season_number:season,episode:number,episode_number:number,type:'series',category:item.category||'serials',tmdb_id:item.tmdb_id||ep.tmdb_id,imdb_id:item.imdb_id||ep.imdb_id};
     }
-    const fallback = () => getSeriesEpisodes(item.id).then((eps) => done(eps || [])).catch(fail);
-    if (tmdbId) {
-      getTmdbEpisodes(tmdbId, selectedSeason)
-        .then((eps) => { if (eps && eps.length > 0) done(eps); else fallback(); })
-        .catch(fallback);
-    } else {
-      fallback();
-    }
-    return () => { cancelled = true; };
-  }, [isSeries, item, selectedSeason]);
-
-  const [showServerMenu, setShowServerMenu] = useState(false);
-  const watchBtnRef = useRef(null);
-
-  // Initial focus directly on the Watch/Resume button
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (watchBtnRef.current) {
-        try { watchBtnRef.current.focus(); } catch (_) {}
-      } else {
-        const btn = document.querySelector('.tv-modal-actions .tv-btn-primary');
-        if (btn) {
-          try { btn.focus(); } catch (_) {}
-        }
-      }
-    }, 50);
-    return () => clearTimeout(timer);
-  }, []);
-
-  const handlePlay = (episodeItem = null, episodeIndex = 0, specificServer = null) => {
-    const effectiveEpisode = episodeItem || (isSeries && episodes.length > 0 ? episodes[0] : null);
-    const effectiveIndex = episodeItem ? episodeIndex : 0;
-
-    let targetItem = item;
-    if (effectiveEpisode) {
-      const sNum = effectiveEpisode.season_number || effectiveEpisode.season_num || effectiveEpisode.season || selectedSeason || 1;
-      const eNum = effectiveEpisode.episode_number || effectiveEpisode.episode_num || effectiveEpisode.episode || (effectiveIndex + 1);
-      targetItem = {
-        ...item,
-        ...effectiveEpisode,
-        title: `${title} - S${sNum}E${eNum}${effectiveEpisode.name && !effectiveEpisode.name.startsWith('Episode') ? `: ${effectiveEpisode.name}` : ''}`,
-        series_title: title,
-        season: sNum,
-        season_number: sNum,
-        episode: eNum,
-        episode_number: eNum,
-        type: 'series',
-        category: item.category || 'serials',
-        tmdb_id: item.tmdb_id || effectiveEpisode.tmdb_id,
-        imdb_id: item.imdb_id || effectiveEpisode.imdb_id
-      };
-    }
-
-    let srv = specificServer;
-    if (!srv && effectiveEpisode) {
-      const epServers = generateUniversalServers(targetItem, effectiveEpisode);
-      srv = epServers[selectedServer] || epServers[0] || null;
-    } else if (!srv) {
-      srv = selectedServer < filteredServers.length ? (filteredServers[selectedServer] || null) : null;
-    }
-
-    if (onStartPlayback) {
-      onStartPlayback(targetItem, srv, episodes, effectiveIndex);
-    }
-  };
-
-  return (
-    <div className="tv-modal-overlay" onClick={onClose}>
-      <div className="tv-modal-card" onClick={(e) => e.stopPropagation()}>
-        <img
-          src={poster}
-          alt={title}
-          className="tv-modal-poster"
-          onError={(e) => {
-            e.target.style.display = 'none';
-          }}
-        />
-
-        <div className="tv-modal-body">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-            <h1 className="tv-modal-title" style={{ flex: 1, margin: 0 }}>{title}</h1>
-            <button
-              className="tv-modal-close-btn"
-              tabIndex={-1}
-              onClick={onClose}
-              aria-label="Close"
-              style={{
-                background: 'rgba(255, 255, 255, 0.1)',
-                border: 'none',
-                color: '#94a3b8',
-                padding: '6px 10px',
-                borderRadius: 8,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          <div className="tv-modal-meta-row" style={{ margin: '8px 0 12px 0' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#2DD4BF', fontWeight: 700 }}>
-              <Star size={14} fill="#2DD4BF" /> {rating}
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Calendar size={14} /> {year}
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Clock size={14} /> {duration}
-            </span>
-            <span style={{ background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', padding: '2px 8px', borderRadius: 4, fontWeight: 700 }}>
-              {isSeries ? 'TV SERIES' : isLive ? 'LIVE TV' : 'MOVIE'}
-            </span>
-          </div>
-
-          {/* Primary Action Buttons — Instant Play */}
-          <div className="tv-modal-actions" style={{ marginBottom: 12 }}>
-            {watchProgress ? (
-              <>
-                <button ref={watchBtnRef} id="modal-primary-watch-btn" className="tv-btn-primary" tabIndex={0} onClick={() => handlePlay()}>
-                  <Play size={18} fill="#07090e" />
-                  <span>Resume at {formatTime(watchProgress.currentTime)}</span>
-                </button>
-                <button
-                  className="tv-btn-secondary"
-                  tabIndex={0}
-                  onClick={() => {
-                    deleteHistoryItem(item);
-                    handlePlay();
-                  }}
-                  style={{ borderColor: 'rgba(255, 255, 255, 0.2)' }}
-                >
-                  <RotateCcw size={18} />
-                  <span>Restart</span>
-                </button>
-              </>
-            ) : (
-              <button ref={watchBtnRef} id="modal-primary-watch-btn" className="tv-btn-primary" tabIndex={0} onClick={() => handlePlay()}>
-                <Play size={18} fill="#07090e" />
-                <span>{isLive ? 'Watch Live' : '▶ Watch Now'}</span>
-              </button>
-            )}
-
-            <button
-              className="tv-btn-secondary"
-              tabIndex={0}
-              onClick={() => handlePlay()}
-              style={{ borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38bdf8' }}
-            >
-              <Tv size={18} />
-              <span>{hasNativePlayer() ? 'Hardware Player' : 'Web Player'}</span>
-            </button>
-
-            <button
-              className="tv-btn-secondary"
-              tabIndex={0}
-              onClick={handleToggleWatchlist}
-              style={{
-                borderColor: inWatchlist ? 'rgba(56, 189, 248, 0.6)' : 'rgba(255, 255, 255, 0.2)',
-                color: inWatchlist ? '#38bdf8' : '#e2e8f0',
-                background: inWatchlist ? 'rgba(56, 189, 248, 0.12)' : 'transparent'
-              }}
-            >
-              {inWatchlist ? <Check size={18} color="#38bdf8" /> : <Bookmark size={18} />}
-              <span>{inWatchlist ? 'In Watchlist' : '+ Watchlist'}</span>
-            </button>
-          </div>
-
-          {/* Resume Progress Bar */}
-          {watchProgress && (
-            <div style={{ marginBottom: 12, background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: 8, padding: '10px 14px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#94a3b8', marginBottom: 6 }}>
-                <span style={{ color: '#38bdf8', fontWeight: 700 }}>Watching in Progress</span>
-                <span>{formatTime(watchProgress.currentTime)} / {formatTime(watchProgress.duration)} ({watchProgress.percentage}%)</span>
-              </div>
-              <div style={{ height: 4, background: 'rgba(255, 255, 255, 0.1)', borderRadius: 2, overflow: 'hidden' }}>
-                <div style={{ width: `${watchProgress.percentage}%`, height: '100%', background: '#38bdf8', borderRadius: 2 }} />
-              </div>
-            </div>
-          )}
-
-          {/* Audio Language Selection */}
-          {servers.some(s => (s.name || '').includes('Hindi') || (s.url || '').includes('lang=hi') || (s.url || '').includes('audio=hi')) && (
-            <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase' }}>
-                Audio:
-              </span>
-              <button
-                tabIndex={0}
-                className={`tv-cat-btn ${audioLang === 'hi' ? 'active' : ''}`}
-                onClick={() => { setAudioLang('hi'); setSelectedServer(0); }}
-                style={{ padding: '6px 12px', fontSize: '0.82rem' }}
-              >
-                🇮🇳 Hindi Dubbed / Multi
-              </button>
-              <button
-                tabIndex={0}
-                className={`tv-cat-btn ${audioLang === 'en' ? 'active' : ''}`}
-                onClick={() => { setAudioLang('en'); setSelectedServer(0); }}
-                style={{ padding: '6px 12px', fontSize: '0.82rem' }}
-              >
-                🇬🇧 English Original
-              </button>
-            </div>
-          )}
-
-          {/* Optional Collapsible Server Selector */}
-          {filteredServers.length > 1 && (
-            <div style={{ marginBottom: 12 }}>
-              <button
-                tabIndex={0}
-                className="tv-btn-secondary"
-                onClick={() => setShowServerMenu(!showServerMenu)}
-                style={{
-                  fontSize: '0.8rem',
-                  padding: '6px 14px',
-                  borderRadius: 8,
-                  borderColor: 'rgba(255, 255, 255, 0.15)',
-                  color: '#94a3b8',
-                  width: '100%',
-                  justifyContent: 'space-between'
-                }}
-              >
-                <span>⚡ Server: <strong style={{ color: '#38bdf8' }}>{filteredServers[selectedServer]?.name || `Server ${selectedServer + 1}`}</strong></span>
-                <span>{showServerMenu ? '▲ Hide Mirrors' : '▼ Change Mirror'}</span>
-              </button>
-
-              {showServerMenu && (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-                  {filteredServers.map((srv, idx) => (
-                    <button
-                      key={srv.id || srv.url || idx}
-                      tabIndex={0}
-                      className={`tv-cat-btn ${selectedServer === idx ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedServer(idx);
-                        handlePlay(null, 0, srv);
-                      }}
-                      style={{ padding: '8px 14px', fontSize: '0.82rem' }}
-                    >
-                      <Play size={12} style={{ display: 'inline', marginRight: 4 }} />
-                      {srv.name || `Server ${idx + 1}`}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          <p className="tv-modal-desc" style={{ marginBottom: 14 }}>{description}</p>
-
-          {/* Season Selector for TV Series */}
-          {isSeries && (
-            <div style={{ marginBottom: 16 }}>
-              <span style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase', display: 'block', marginBottom: 8 }}>
-                Seasons:
-              </span>
-              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 6 }} data-horizontal-scroll="true">
-                {Array.from({ length: Math.max(1, item.number_of_seasons || item.seasons_count || 6) }, (_, i) => i + 1).map(sNum => (
-                  <button
-                    key={sNum}
-                    tabIndex={0}
-                    className={`tv-cat-btn ${selectedSeason === sNum ? 'active' : ''}`}
-                    onClick={() => setSelectedSeason(sNum)}
-                    style={{
-                      padding: '6px 14px',
-                      fontSize: '0.82rem',
-                      whiteSpace: 'nowrap',
-                      borderRadius: '8px',
-                      background: selectedSeason === sNum ? 'linear-gradient(135deg, #38bdf8, #0284c7)' : 'rgba(255, 255, 255, 0.08)',
-                      color: selectedSeason === sNum ? '#06090e' : '#ffffff',
-                      fontWeight: 800,
-                      border: selectedSeason === sNum ? '2px solid #38bdf8' : '1px solid rgba(255, 255, 255, 0.15)'
-                    }}
-                  >
-                    Season {sNum}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Episode List for TV Series */}
-          {isSeries && loadingEpisodes && (
-            <div style={{ marginBottom: 20, color: '#94a3b8', fontSize: '0.85rem' }}>
-              Loading Season {selectedSeason} episodes...
-            </div>
-          )}
-          {isSeries && !loadingEpisodes && episodes.length > 0 && (
-            <div style={{ marginBottom: 20 }}>
-              <span style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase', display: 'block', marginBottom: 8 }}>
-                Season {selectedSeason} Episodes ({episodes.length}):
-              </span>
-              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 6 }} data-horizontal-scroll="true">
-                {episodes.map((ep, idx) => (
-                  <button
-                    key={ep.id || idx}
-                    tabIndex={0}
-                    className="tv-btn-secondary"
-                    onClick={() => handlePlay(ep, idx)}
-                    style={{ padding: '8px 16px', fontSize: '0.85rem', whiteSpace: 'nowrap' }}
-                  >
-                    Episode {String(ep.episode_number || ep.episode || idx + 1)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+    let server=specificServer;
+    if(!server&&ep){const available=generateUniversalServers(targetItem,ep);server=available[selectedServer]||available[0]||null;}
+    if(!server&&!ep)server=filteredServers[selectedServer]||filteredServers[0]||null;
+    onStartPlayback?.(targetItem,server,episodes,ep?chosen.index:0);
+  }
+  function toggleWatchlist(){setInWatchlist(toggleFavorite(item));}
+  async function shareTitle(){
+    try{
+      const text=[title,year].filter(Boolean).join(' · ');
+      if(navigator.share)await navigator.share({title,text});else if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);setStatus('Title copied.');}
+      else setStatus('Sharing is unavailable on this device.');
+    }catch(error){if(error?.name!=='AbortError')setStatus('The title could not be shared.');}
+  }
+  async function downloadTitle(){
+    if(isLive){setStatus('Live channels cannot be saved for offline viewing.');return;}
+    if(!onDownload){setStatus('Downloads are not available for this source.');return;}
+    setDownloading(true);setStatus('');
+    try{const result=await onDownload(item,filteredServers[selectedServer]||null);setStatus(typeof result==='string'?result:result?.message||'Download started. Check Downloads for progress.');}
+    catch(error){setStatus(error?.message||'This source could not be downloaded.');}finally{setDownloading(false);}
+  }
+  function trapTab(event){
+    if(event.key!=='Tab')return;
+    const targets=[...dialogRef.current.querySelectorAll('button:not([disabled]),a[href],input,select')].filter(el=>el.offsetParent!==null);
+    const first=targets[0],last=targets[targets.length-1];
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+  }
+  return <div className="mobile-detail-overlay" onClick={onClose} role="presentation">
+    <section ref={dialogRef} className="mobile-detail-card" role="dialog" aria-modal="true" aria-labelledby="media-detail-title" onClick={e=>e.stopPropagation()} onKeyDown={trapTab}>
+      <div className="mobile-detail-top"><span>{isSeries?'Series':isLive?'Live channel':'Movie'}</span><button className="mobile-detail-close" onClick={onClose} aria-label="Close details"><X size={23}/></button></div>
+      {backdrop&&!backdropFailed&&<img className="mobile-detail-backdrop" src={backdrop} alt="" onError={()=>setBackdropFailed(true)}/>}
+      <div className="mobile-detail-body">
+        <div className="mobile-detail-heading">
+          {poster&&!artFailed&&(!backdrop||backdropFailed)&&<img className="mobile-detail-poster" src={poster} alt="" onError={()=>setArtFailed(true)}/>}
+          <div style={{minWidth:0,flex:1}}><h1 id="media-detail-title" className="mobile-detail-title">{title}</h1><div className="mobile-detail-meta">
+            {year&&<span>{year}</span>}{rating&&<span><Star size={12}/>{rating}</span>}{duration&&<span>{duration}</span>}{genres.slice(0,2).map(g=><span key={g}>{g}</span>)}
+          </div></div>
         </div>
+        <div className="mobile-detail-actions">
+          <button ref={watchBtnRef} id="modal-primary-watch-btn" className="mobile-primary-action tv-btn-primary" disabled={isSeries&&loadingEpisodes&&!canResume} onClick={()=>handlePlay()}>
+            <Play size={18} fill="currentColor"/>{canResume?`Resume at ${formatTime(progress.currentTime)}`:loadingEpisodes?'Loading episodes…':isLive?'Watch live':'Watch now'}
+          </button>
+          <button className="mobile-secondary-action" onClick={downloadTitle} disabled={downloading}><Download size={17}/>{downloading?'Starting…':'Download'}</button>
+        </div>
+        {canResume&&<div className="mobile-detail-progress" aria-label={`${Math.round(progress.percentage||0)}% watched`}><span style={{width:`${Math.max(0,Math.min(100,progress.percentage||0))}%`}}/></div>}
+        <div className="mobile-detail-utilities">
+          <button onClick={toggleWatchlist} aria-pressed={inWatchlist}>{inWatchlist?<Check size={21}/>:<Bookmark size={21}/>}<span>{inWatchlist?'In my list':'My list'}</span></button>
+          <button onClick={shareTitle}><Share2 size={21}/><span>Share</span></button>
+          <button onClick={()=>{setStatus(hasNativePlayer()?'Playback uses AJO’s hardware player.':'Playback uses AJO’s built-in player.');}}><Tv size={21}/><span>Player</span></button>
+          {canResume&&<button onClick={()=>{deleteHistoryItem(item);handlePlay();}}><RotateCcw size={21}/><span>Restart</span></button>}
+        </div>
+        {status&&<p className="mobile-detail-status" role="status">{status}</p>}
+        {description&&<div className="mobile-detail-synopsis"><p>{expanded||description.length<=240?description:`${description.slice(0,240).trim()}…`}</p>{description.length>240&&<button className="mobile-detail-text-action" onClick={()=>setExpanded(v=>!v)} aria-expanded={expanded}>{expanded?'Show less':'Read more'}</button>}</div>}
+        {isSeries&&<div className="mobile-detail-section"><h2>Episodes</h2>
+          <div className="mobile-detail-pills" aria-label="Seasons">{seasons.map(n=><button key={n} aria-pressed={selectedSeason===n} onClick={()=>setSelectedSeason(n)}>Season {n}</button>)}</div>
+          {loadingEpisodes?<p className="mobile-detail-hint" role="status">Loading Season {selectedSeason} episodes…</p>:episodeError?<p className="mobile-detail-hint" role="status">{episodeError}</p>:
+            <div className="mobile-detail-episodes">{episodes.map((ep,i)=>{const number=Number(ep.episode_number||ep.episode||i+1),saved=canResume&&Number(progress.episode_number||progress.episode)===number;
+              return <button key={ep.id||i} className="mobile-detail-episode" aria-current={saved?'true':undefined} onClick={()=>handlePlay(ep,i)}><Play size={13}/><span>Episode {number}{ep.name&&!/^Episode\b/i.test(ep.name)?` · ${ep.name}`:''}</span></button>;})}</div>}
+        </div>}
+        {servers.length>0&&<div className="mobile-detail-section">
+          <button className="mobile-detail-source-toggle" aria-expanded={showServerMenu} onClick={()=>setShowServerMenu(v=>!v)}><span><Server size={15} style={{verticalAlign:'middle',marginRight:7}}/>Source: {filteredServers[selectedServer]?.name||'Automatic'}</span>{showServerMenu?<ChevronUp size={17}/>:<ChevronDown size={17}/>}</button>
+          {showServerMenu&&<><div className="mobile-detail-pills" style={{marginTop:10}} aria-label="Source language">
+            <button aria-pressed={language==='all'} onClick={()=>{setLanguage('all');setSelectedServer(0);}}>All</button>
+            <button disabled={!hindi.length} aria-pressed={language==='hi'} onClick={()=>{setLanguage('hi');setSelectedServer(0);}}>Hindi</button>
+            <button disabled={!english.length} aria-pressed={language==='en'} onClick={()=>{setLanguage('en');setSelectedServer(0);}}>English</button>
+          </div><p className="mobile-detail-hint">These filter sources, not audio tracks. Audio and subtitle choices appear in the player when the stream provides them.</p>
+          <div className="mobile-detail-source-list">{filteredServers.map((s,i)=><button key={s.id||s.url||i} aria-pressed={i===selectedServer} onClick={()=>setSelectedServer(i)}><span>{s.name||`Source ${i+1}`}</span>{i===selectedServer&&<Check size={16}/>}</button>)}</div></>}
+        </div>}
       </div>
-    </div>
-  );
+    </section>
+  </div>;
 }

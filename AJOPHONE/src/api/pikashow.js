@@ -1,5 +1,5 @@
 import { getIPTVChannels, LOGO_OVERRIDES, normalizeChannelKey } from './iptv.js';
-import { isSafeHttpUrl, generateUniversalServers } from '../utils/streamingEngines.js';
+import { isSafeHttpUrl, generateUniversalServers, detectStreamType } from '../utils/streamingEngines.js';
 import { filterAliveItems } from './history.js';
 
 const BASE_URL = 'https://mapi.elochkaigolochla.com/api/v1';
@@ -41,6 +41,9 @@ async function fetchJson(url, timeout = 8000) {
 
 export function normalizeMediaItem(item, category = 'movie') {
   if (!item) return null;
+  // v3.17.59: Adult content filter — NEVER show adult/porn items (user rule)
+  if (isAdultContent(item)) return null;
+  
   const live = category === 'live' || item.is_live || item.type === 'live' || item.type === 'broadcast' || item.year === 'LIVE';
   
   let title = item.title_en || item.title || item.title_ru || item.name || '';
@@ -134,8 +137,30 @@ export function normalizeMediaItem(item, category = 'movie') {
       if (!isSeries && saysSeries) return 'HD';
       return c;
     })(),
-    players: rawPlayers.length > 0 ? rawPlayers : (firstUrl ? [{ name: 'Stream', url: firstUrl, source: 'hls', quality: 'Auto' }] : []),
-    player: rawPlayers.length > 0 ? rawPlayers : (firstUrl ? [{ name: 'Stream', url: firstUrl, source: 'hls', quality: 'Auto' }] : []),
+    players: rawPlayers.length > 0 ? rawPlayers.map(p => {
+      // v3.9.55: Pikashow marks every player as source:"iframe" but some URLs
+      // are actually HLS (m3u8) or direct video. Re-detect from the URL so the
+      // streaming engine routes them to the native video element instead of an
+      // iframe that never fires loadedmetadata (causes "stuck at Loading").
+      const u = typeof p === 'string' ? p : p?.url || p?.src || p?.file || '';
+      if (!u) return { ...p, source: 'embed', type: 'embed' };
+      // Re-detect from the URL alone (NOT the declared type, which is often a
+      // stale 'iframe'). Mirrors what generateUniversalServers will decide.
+      const t = detectStreamType(u);
+      if (t === 'hls' || t === 'video' || t === 'dash') {
+        return { ...p, url: u, source: t, type: t };
+      }
+      return { ...p, url: u };
+    }) : (firstUrl ? [{ name: 'Stream', url: firstUrl, source: 'hls', type: 'hls', quality: 'Auto' }] : []),
+    player: rawPlayers.length > 0 ? rawPlayers.map(p => {
+      const u = typeof p === 'string' ? p : p?.url || p?.src || p?.file || '';
+      if (!u) return { ...p, source: 'embed', type: 'embed' };
+      const t = detectStreamType(u);
+      if (t === 'hls' || t === 'video' || t === 'dash') {
+        return { ...p, url: u, source: t, type: t };
+      }
+      return { ...p, url: u };
+    }) : (firstUrl ? [{ name: 'Stream', url: firstUrl, source: 'hls', type: 'hls', quality: 'Auto' }] : []),
     ratings: ratingStr ? { imdb: ratingStr } : null,
     rating: ratingStr,
     genres: Array.isArray(item.genres) ? item.genres.map(g => typeof g === 'object' ? g?.name || '' : String(g)) : [],
@@ -146,8 +171,42 @@ export function normalizeMediaItem(item, category = 'movie') {
   };
 }
 
+function isAdultContent(item) {
+  if (!item) return false;
+  const title = String(item.title || item.name || '').toLowerCase();
+  const desc = String(item.description || item.overview || item.plot || '').toLowerCase();
+  const genres = Array.isArray(item.genres)
+    ? item.genres.map(g => typeof g === 'object' ? (g?.name || '').toLowerCase() : String(g).toLowerCase())
+    : [];
+  const allText = [title, desc, ...genres].join(' ');
+
+  // Known adult titles/keywords (Indonesian + English)
+  const adultKeywords = [
+    'tante siska', 'tante girang', 'bokep', 'memek', 'kontol', 'ngentot', 'colmek',
+    'porn', 'xxx', 'adult', 'erotic', 'sex', 'nude', 'naked', 'uncensored',
+    'jav', 'av idol', 'hentai', 'ecchi', 'softcore', 'hardcore',
+    'blue film', 'bokep indo', 'video mesum', 'film dewasa',
+    'lonte', 'pelacur', 'sundal', 'binal', 'cabul', 'mesum'
+  ];
+
+  // Check title/description for adult keywords
+  for (const kw of adultKeywords) {
+    if (allText.includes(kw)) return true;
+  }
+
+  // Check genres for adult categories
+  const adultGenres = ['adult', 'erotic', 'pornographic', 'xxx', '18+'];
+  for (const g of genres) {
+    if (adultGenres.includes(g)) return true;
+  }
+
+  // TMDB adult flag (if present)
+  if (item.adult === true) return true;
+
+  return false;
+}
+
 function readCachedCatalog() {
-  if (memoryCatalog) return memoryCatalog;
   try {
     const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
     if (cached && Date.now() - cached.savedAt < CACHE_TTL) {
@@ -171,6 +230,9 @@ export async function loadCatalog() {
     // Content filter: skip adult sections entirely (user-facing family app)
     if (/erotic|adult|porn|18\+|xxx/.test(name)) continue;
     for (const raw of section.movies || section.items || []) {
+      // v3.17.59: Adult content filter — NEVER show adult/porn items (user rule)
+      if (isAdultContent(raw)) continue;
+      
       const rawType = String(raw.type || '').toLowerCase();
       const isRawSerial = rawType === 'serial' || rawType === 'series' || rawType === 'tv' || raw.is_serial || Array.isArray(raw.episodes);
       const isRawMovie = rawType === 'movie' || raw.is_movie;

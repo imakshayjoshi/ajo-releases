@@ -467,9 +467,20 @@ export function classifyLiveChannel(name) {
 }
 
 export function normalizeLiveChannel(raw) {
-  if (!raw || !raw.url) return null;
-  const name = String(raw.name || 'Live Channel').trim();
+  if (!raw) return null;
+  const declared = Array.isArray(raw.players) && raw.players.length ? raw.players : Array.isArray(raw.player) ? raw.player : [];
+  const url = raw.url || declared[0]?.url || (typeof declared[0] === 'string' ? declared[0] : '');
+  if (!url) return null;
+  const name = String(raw.name || raw.title_en || raw.title || 'Live Channel').trim();
+  const players = declared.length ? declared.map(p => typeof p === 'string' ? { url: p } : { ...p })
+    : [{ url, label: 'Live', drm: raw.drm, headers: raw.headers, kind: raw.kind }];
+  if (!players.some(p => p.url === url)) players.unshift({ url, headers: raw.headers, drm: raw.drm, kind: raw.kind });
+  for (const alternate of raw.alt_urls || []) {
+    const p = typeof alternate === 'string' ? { url: alternate, label: 'Live (Mirror)', kind: 'hls' } : alternate;
+    if (p?.url && !players.some(existing => existing.url === p.url)) players.push(p);
+  }
   return {
+    ...raw,
     id: raw.id || name.toLowerCase().replace(/\s+/g, '-'),
     title: name,
     title_en: name,
@@ -480,10 +491,9 @@ export function normalizeLiveChannel(raw) {
     // unreliable (news channels arrive tagged Sports).
     category: classifyLiveChannel(name),
     lang: raw.lang || '',
-    url: raw.url,
-    players: [{ url: raw.url, label: 'Live', drm: raw.drm, headers: raw.headers, kind: raw.kind },
-      // v3.17.15: collision-merged fallback servers from other feeds
-      ...(Array.isArray(raw.alt_urls) ? raw.alt_urls.filter(Boolean).map((u) => ({ url: u, label: 'Live (Mirror)', kind: 'hls' })) : [])],
+    url,
+    players,
+    player: players,
     is_live: true,
     type: 'live',
     year: 'LIVE',
@@ -563,6 +573,13 @@ export async function getLiveChannels() {
       } catch {}
     }
     let channels = feedChannels.filter(isPopularLiveChannel);
+    // v3.17.59: Filter out JioTV channels from VPS feed — cookies expire (error 1016).
+    // Keep bhoom/freetv (HLS no auth), sonyliv (CF Workers HLS).
+    const vpsChannels = channels.filter(c => {
+      const src = c.source || 'ajo-live';
+      return src !== 'jiotv' && src !== 'jio-tv-api' && src !== 'jiostb';
+    });
+    channels = vpsChannels;
     // v3.17.38: ALWAYS merge Sony Liv builtin channels (Cloudflare Workers HLS)
     // so Live TV tab shows all 23 Sony channels regardless of feed state.
     try {
@@ -592,7 +609,7 @@ export async function getLiveChannels() {
     // the next tab visit retries fresh instead of serving stale/empty forever.
     coldStartFetchDone = false;
     // v3.17.40: VPS down — return normalized Sony Liv channels ONLY
-    // (no VPS dependency for these channels).
+    // (no VPS dependency for these channels). JioTV excluded (cookies expire).
     try {
       const { BUILTIN_SPORTS_CHANNELS } = await import('./sports.js');
       const builtin = (BUILTIN_SPORTS_CHANNELS || []).map(b => ({
