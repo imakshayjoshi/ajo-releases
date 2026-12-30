@@ -56,6 +56,7 @@ function App() {
   const [moviboxItems, setMoviboxItems] = useState([]);
   const [liveItems, setLiveItems] = useState([]);
   const [sportsItems, setSportsItems] = useState([]);
+  const [marathiItems, setMarathiItems] = useState([]);
   const [continueWatching, setContinueWatching] = useState([]);
   const [watchlist, setWatchlist] = useState([]);
   const [becauseYouWatched, setBecauseYouWatched] = useState([]);
@@ -129,6 +130,26 @@ function App() {
       if (liveControllerRef.current === controller) liveLoadingRef.current = false;
     }
   }, []);
+
+  // v3.9.64: derive Marathi channels from the loaded live list. Elder users
+  // get a dedicated Marathi tab — no need to hunt through the full Live TV wall.
+  useEffect(() => {
+    if (!liveItems.length) return;
+    const MARATHI_BRANDS = [
+      'zee marathi', 'colors marathi', 'sony marathi', 'star pravah', 'sun marathi',
+      'dd sahyadri', 'zee talkies', 'shemaroo marathibana', 'fakt marathi', 'chumbak tv',
+      'abp majha', 'tv9 marathi', 'zee 24 taas', 'news18 lokmat', 'saam tv', 'ndtv marathi',
+      'jai maharashtra', 'lokshahi', 'pudhari', '9x jhakaas', 'sangeet marathi', 'maiboli',
+      'think tv marathi', 'top news marathi', 'news marathi', 'marathi',
+    ];
+    const marathi = liveItems.filter((ch) => {
+      const name = String(ch.title_en || ch.title || ch.name || '').toLowerCase();
+      const lang = String(ch.lang || ch.language || '').toLowerCase();
+      if (lang === 'mr' || lang === 'marathi') return true;
+      return MARATHI_BRANDS.some((b) => name.includes(b));
+    });
+    setMarathiItems(marathi);
+  }, [liveItems]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -432,6 +453,8 @@ function App() {
             <div className="mobile-spinner" style={styles.spinner} />
             <p style={styles.loadingText}>Loading...</p>
           </div>
+        ) : activeSubTab === 'settings' ? (
+          <SettingsView onClose={() => setActiveSubTab(null)} />
         ) : (
           <>
             {activeTab === 'home' && (
@@ -571,6 +594,17 @@ function App() {
               />
             )}
 
+            {/* 🇮🇳 MARATHI TAB (v3.9.64: dedicated tab for elder users) */}
+            {activeTab === 'marathi' && (
+              <MobileResponsiveGrid
+                title="🇮🇳 मराठी — Live Marathi Channels"
+                items={marathiItems}
+                isLive={true}
+                onSelectItem={handleItemClick}
+                minCardWidth={140}
+              />
+            )}
+
             {activeTab === 'downloads' && (
               <DownloadsView onBack={() => setActiveTab('home')} onPlayMedia={handleOfflinePlay} />
             )}
@@ -595,10 +629,6 @@ function App() {
 
             {activeTab === 'search' && (
               <SearchView onSelectItem={handleItemClick} onClose={() => setActiveTab('home')} />
-            )}
-
-            {activeSubTab === 'settings' && (
-              <SettingsView onClose={() => setActiveSubTab(null)} />
             )}
           </>
         )}

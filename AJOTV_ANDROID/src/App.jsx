@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { getBollywoodCatalog, getHollywoodCatalog, getSerialsCatalog, getLiveBroadcasts } from './api/pikashow';
+import { loadCatalog as loadPikashowCatalog, normalizeMediaItem, getLiveBroadcasts } from './api/pikashow';
 import { getLiveChannels, isPopularLiveChannel, classifyLiveChannel, hasWorkingPlayer, applyLiveSourceOverride, probeLiveChannels, guessLiveLogo, squashLiveName } from './api/live';
 import { LiveView } from './components/LiveView';
 import { getLiveSportsEvents } from './api/sports';
-import { getWatchHistory, saveProgress, getWatchProgress, filterAliveItems, syncContinueToNative } from './api/history';
+import { getWatchHistory, saveProgress, getWatchProgress, deleteHistoryItem, filterAliveItems, syncContinueToNative, getFavorites, subscribeWatchlist, mergeWatchlistItems } from './api/history';
 import { runStreamHealthSweep } from './utils/streamHealth';
 import { checkForAppUpdates } from './api/otaUpdate';
-import { getTmdbTrending, getTmdbCatalog, getTmdbCatalogDeep, getTmdbNowPlaying, getBecauseYouWatched } from './api/tmdb';
+import { getTmdbTrending, getTmdbCatalog, getTmdbCatalogDeep, getTmdbIndianMovies, getTmdbNowPlaying, getBecauseYouWatched } from './api/tmdb';
 import { getRankedServers } from './api/mirrorHealth';
 import { getBingrAnimeDeep } from './api/bingr';
 import { getTamilmvLatest } from './api/tamilmv';
@@ -27,6 +27,10 @@ import { useSpatialNavigation } from './hooks/useSpatialNavigation';
 import { shouldPreferNativePlayer, playInNativePlayer, isNativePlaybackActive, nativePlayerControl, setNativePlaybackActive } from './utils/nativePlayer';
 import { generateUniversalServers } from './utils/streamingEngines';
 import { consumeDeepLink, onDeepLink } from './api/deepLink';
+import { backSurface, buildEpisodeItem, createPlaybackRequestGate, mediaFocusKey, settleCatalogSources } from './utils/tvUx.js';
+import { prepareTvPlayback, livePlayback, isLiveMedia, releaseNativePlayback } from './utils/tvPlaybackSession.js';
+import { readTvCatalogCache, mergeCatalogItems, catalogSections } from './utils/tvCatalogSession.js';
+import './components/TVBrowse.css';
 // v3.9.0 PERF: castSync lazy-loaded — the 27KB module was parsed eagerly on
 // every startup even though cast is only used when a phone is actually paired.
 
@@ -35,12 +39,14 @@ export default function App() {
   const [activeSubTab, setActiveSubTab] = useState('trending');
   const [activeProvider, setActiveProvider] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState(null);
 
   // Catalogs
   const [bollywoodItems, setBollywoodItems] = useState([]);
   const [hollywoodItems, setHollywoodItems] = useState([]);
   const [seriesItems, setSeriesItems] = useState([]);
   const [sportsItems, setSportsItems] = useState([]);
+  const [marathiItems, setMarathiItems] = useState([]);
   const [continueWatching, setContinueWatching] = useState([]);
   const [tmdbTrending, setTmdbTrending] = useState([]);
   const [tmdbMovies, setTmdbMovies] = useState([]);
@@ -55,19 +61,27 @@ export default function App() {
   const [addonCatalogItems, setAddonCatalogItems] = useState([]);
   const [moviboxItems, setMoviboxItems] = useState([]);
   const [becauseYouWatched, setBecauseYouWatched] = useState([]);
-  const [watchlist, setWatchlist] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('ajo_watchlist_v1') || '[]'); } catch { return []; }
-  });
+  const [watchlist, setWatchlist] = useState(getFavorites);
+  const [preparingPlayback, setPreparingPlayback] = useState(null);
+  const preparingPlaybackRef = useRef(null);
+  const playbackGateRef = useRef(createPlaybackRequestGate());
+  const playbackRetryRef = useRef(null);
+  const catalogGenerationRef = useRef(0);
+  const catalogTimersRef = useRef([]);
+  const catalogRequestRef = useRef(createPlaybackRequestGate());
+  const catalogHasItemsRef = useRef(false);
 
 
   // Active Modals / Player
   const [selectedItem, setSelectedItem] = useState(null);
   const [activePlayback, setActivePlayback] = useState(null); // { item, server, episodes, episodeIndex }
+  const activePlaybackRef = useRef(null);
+  activePlaybackRef.current = activePlayback;
   // v3.17.1: Netflix-style cold-start splash — once per process, any key skips
   const [showSplash, setShowSplash] = useState(() => !window.__ajoSplashShown && !window.__ajoIntroPlayed && !window.AjoStartup?.hasPlayedStartupIntro?.());
   // v3.17.24: exit confirmation dialog state
   const [showExitConfirm, setShowExitConfirm] = useState(false);
-  const confirmExitRef = useRef(false);
+  const exitInvokerRef = useRef(null);
   const [liveViewMode, setLiveViewMode] = useState('grid'); // 'grid' (high performance default) | 'epg'
   const [otaPrompt, setOtaPrompt] = useState(null);
   // v3.17.52: downloadProgress moved INTO OtaBanner (percent ticks were
@@ -81,13 +95,17 @@ export default function App() {
   // closing it returns the user to the exact same spot instead of dumping
   // focus on the Home pill or the first card in the DOM.
   const lastFocusedBeforeOverlayRef = useRef(null);
+  const restoreFocusTimerRef = useRef(null);
   const prevTabRef = useRef(null);
 
   const rememberFocus = useCallback(() => {
+    clearTimeout(restoreFocusTimerRef.current);
     try {
       const el = document.activeElement;
+      // A details button is not the card that opened details.
+      if (el?.closest?.('.tv-modal-card, .tv-player-container, .tv-preparing-dialog') && lastFocusedBeforeOverlayRef.current) return;
       if (el && el !== document.body && el.focus) {
-        lastFocusedBeforeOverlayRef.current = el;
+        lastFocusedBeforeOverlayRef.current = { element: el, key: el.getAttribute('data-focus-key') };
       }
     } catch {}
   }, []);
@@ -95,8 +113,12 @@ export default function App() {
   const restoreFocus = useCallback(() => {
     const target = lastFocusedBeforeOverlayRef.current;
     lastFocusedBeforeOverlayRef.current = null;
-    setTimeout(() => {
-      const el = target && document.contains(target) ? target : null;
+    clearTimeout(restoreFocusTimerRef.current);
+    restoreFocusTimerRef.current = setTimeout(() => {
+      // A title can appear in several rails. Restore the actual invoking control
+      // before a same-title key, which otherwise picks the first duplicate.
+      const el = target?.element && document.contains(target.element) ? target.element
+        : target?.key ? Array.from(document.querySelectorAll('[data-focus-key]')).find(node => node.getAttribute('data-focus-key') === target.key) : null;
       if (el) {
         try { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return; } catch {}
       }
@@ -105,72 +127,118 @@ export default function App() {
     }, 60);
   }, []);
 
-  // Load all catalogs on startup
+  const cancelPreparingPlayback = useCallback(() => {
+    playbackGateRef.current.cancel();
+    preparingPlaybackRef.current = null;
+    playbackRetryRef.current = null;
+    setPreparingPlayback(null);
+    setSelectedItem(null);
+    restoreFocus();
+  }, [restoreFocus]);
+
+  useEffect(() => subscribeWatchlist(setWatchlist), []);
+  useEffect(() => () => {
+    playbackGateRef.current.cancel();
+    catalogRequestRef.current.cancel();
+    catalogGenerationRef.current++;
+    catalogTimersRef.current.forEach(clearTimeout);
+    clearTimeout(restoreFocusTimerRef.current);
+  }, []);
+
+  // Primary catalog and saved cards paint independently of TMDB/proxy/live.
+  // The old category wrappers awaited both primary + TMDB before returning.
   const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      // v3.17.52: kids catalog fetches removed — kidsItems was never rendered.
-      const [bolly, holly, serials, sports, trending, popMovies, popTv, newReleases, anime, tamilmv] = await Promise.allSettled([
-        getBollywoodCatalog(),
-        getHollywoodCatalog(),
-        getSerialsCatalog(),
-        getLiveSportsEvents(),
-        getTmdbTrending('all', 'week'),
-        getTmdbCatalog('movie', 'popular'),
-        getTmdbCatalog('tv', 'popular'),
-        getTmdbNowPlaying(20),
-        getBingrAnimeDeep(3),
-        getTamilmvLatest(3)
-      ]);
-
-      // Deep catalogs (15 pages) run in the background with a 3s timeout so
-      // the home feed renders fast — onPage updates state progressively.
-      const deepMovieCall = getTmdbCatalogDeep('movie', 15, (items) => setTmdbMovies(filterAliveItems(items)));
-      const deepTvCall = getTmdbCatalogDeep('tv', 15, (items) => setTmdbSeries(filterAliveItems(items)));
-      Promise.race([Promise.allSettled([deepMovieCall, deepTvCall]), new Promise(r => setTimeout(() => r([]), 3000))]).then(() => {}).catch(() => {});
-
-      if (bolly.status === 'fulfilled') setBollywoodItems(filterAliveItems(bolly.value || []));
-      if (holly.status === 'fulfilled') setHollywoodItems(filterAliveItems(holly.value || []));
-      if (serials.status === 'fulfilled') setSeriesItems(filterAliveItems(serials.value || []));
-      if (sports.status === 'fulfilled') setSportsItems(sports.value || []);
-      if (newReleases.status === 'fulfilled') setNowPlaying(filterAliveItems(newReleases.value || []));
-      if (trending.status === 'fulfilled') setTmdbTrending(trending.value || []);
-      if (popMovies.status === 'fulfilled') setTmdbMovies(filterAliveItems(popMovies.value || []));
-      if (popTv.status === 'fulfilled') setTmdbSeries(filterAliveItems(popTv.value || []));
-      if (anime.status === 'fulfilled') setAnimeItems(anime.value || []);
-      if (tamilmv.status === 'fulfilled') setTamilmvItems(tamilmv.value || []);
-      
-      
-      // Addon catalogs (only loads when addons are installed — no-op otherwise)
-      getAddonCatalogs().then(cats => {
-        const items = cats.flatMap(c => c.items);
-        setAddonCatalogItems(items.slice(0, 30));
-      }).catch(() => {});
-      // "Because you watched" personalization from watch history
-      getBecauseYouWatched(getWatchHistory() || []).then(recs => {
-        setBecauseYouWatched(recs || []);
-      }).catch(() => {});
-      import('./api/movibox').then((m) => m.getMoviboxCatalog()).then((items) => {
-        setMoviboxItems(filterAliveItems((items || []).map(m.normalizeMovibox).filter(Boolean).slice(0, 30)));
-      }).catch(() => {});
-      setContinueWatching(getWatchHistory() || []);
-
-      // v3.12.93: background stream-health sweep — probe the first direct
-      // source of on-screen titles; a hard 404/410 pulls the title from the
-      // catalog. Ambiguous errors never hide content. Once per load.
-      try {
-        const sweepPool = [
-          ...(bolly.status === 'fulfilled' ? (bolly.value || []) : []),
-          ...(holly.status === 'fulfilled' ? (holly.value || []) : []),
-          ...(serials.status === 'fulfilled' ? (serials.value || []) : [])
-        ];
-        runStreamHealthSweep(sweepPool);
-      } catch {}
-    } catch (err) {
-      console.error('Error loading catalogs:', err);
-    } finally {
+    const generation = ++catalogGenerationRef.current;
+    const request = catalogRequestRef.current.begin();
+    const isCurrent = () => generation === catalogGenerationRef.current && request.isCurrent();
+    catalogTimersRef.current.forEach(clearTimeout);
+    catalogTimersRef.current = [];
+    setLoading(!catalogHasItemsRef.current);
+    setCatalogError(null);
+    setContinueWatching(getWatchHistory() || []);
+    let freshItems = false;
+    const setters = { bolly: setBollywoodItems, trending: setTmdbTrending, movies: setTmdbMovies, series: setTmdbSeries, releases: setNowPlaying };
+    const sweepPool = [];
+    const merge = (setter, items) => { if (items.length) setter(previous => mergeCatalogItems(items, previous)); };
+    const publishPrimary = catalog => {
+      const sections = catalogSections(catalog);
+      // Re-normalize saved metadata through the existing family-content filter.
+      const clean = items => filterAliveItems(items.filter(item => item && typeof item === 'object').map(item => normalizeMediaItem(item, item.category || (item.type === 'series' ? 'serials' : 'movie'))).filter(Boolean));
+      const all = clean(sections.all);
+      if (!all.length) return false;
+      merge(setBollywoodItems, clean(sections.bollywood));
+      merge(setHollywoodItems, clean(sections.hollywood));
+      merge(setSeriesItems, clean(sections.serials));
+      merge(setTmdbMovies, clean(sections.movies));
+      merge(setTmdbSeries, clean(sections.serials));
+      // The Spotlight rail may use real primary items until TMDB trending lands.
+      merge(setTmdbTrending, all.slice(0, 20));
+      catalogHasItemsRef.current = true;
       setLoading(false);
-    }
+      sweepPool.push(...all);
+      return true;
+    };
+    const cached = readTvCatalogCache(localStorage);
+    if (publishPrimary(cached)) setCatalogError('Showing saved catalog while sources refresh.');
+    const later = (fn, delay) => catalogTimersRef.current.push(setTimeout(() => { if (isCurrent()) fn(); }, delay));
+    later(() => {
+      const publish = (load, setter) => settleCatalogSources([['optional', load]], {
+        isCurrent, signal: request.signal, onReady() {}, onValue: (_, items) => { if (items.length) setter(items); },
+      });
+      publish(() => getBingrAnimeDeep(3), setAnimeItems);
+      publish(() => getTamilmvLatest(3), setTamilmvItems);
+      publish(getLiveSportsEvents, setSportsItems);
+      publish(async () => (await getAddonCatalogs()).flatMap(catalog => catalog.items).slice(0, 30), setAddonCatalogItems);
+      publish(() => getBecauseYouWatched(getWatchHistory() || []), setBecauseYouWatched);
+      publish(async () => {
+        const m = await import('./api/movibox');
+        const items = await m.getMoviboxCatalog();
+        return filterAliveItems((items || []).map(m.normalizeMovibox).filter(Boolean));
+      }, setMoviboxItems);
+    }, 1200);
+    later(() => {
+      getTmdbCatalogDeep('movie', 15, items => { if (isCurrent()) merge(setTmdbMovies, filterAliveItems(items)); }).catch(() => {});
+      getTmdbCatalogDeep('tv', 15, items => { if (isCurrent()) merge(setTmdbSeries, filterAliveItems(items)); }).catch(() => {});
+    }, 3000);
+    await settleCatalogSources([
+      ['primary', async () => [await loadPikashowCatalog()]],
+      ['bolly', getTmdbIndianMovies], ['trending', () => getTmdbTrending('all', 'week')],
+      ['movies', () => getTmdbCatalog('movie', 'popular')], ['series', () => getTmdbCatalog('tv', 'popular')],
+      ['releases', () => getTmdbNowPlaying(20)],
+    ], {
+      isCurrent, signal: request.signal, timeoutMs: 10000,
+      onReady: () => setLoading(false),
+      onValue: (key, raw) => {
+        let published;
+        if (key === 'primary') published = publishPrimary(raw[0]);
+        else {
+          const items = filterAliveItems(raw);
+          published = items.length > 0;
+          if (published) {
+            merge(setters[key], items);
+            if (key === 'movies') merge(setHollywoodItems, items);
+            if (key === 'series') merge(setSeriesItems, items);
+            catalogHasItemsRef.current = true;
+          }
+        }
+        if (published) { freshItems = true; setCatalogError(null); }
+        return published;
+      },
+    });
+    if (!isCurrent()) return;
+    if (!freshItems) setCatalogError(catalogHasItemsRef.current
+      ? 'Showing saved catalog. Refresh could not complete.'
+      : 'Could not load the catalog. Check your connection and retry. Live TV, Search and Settings are still available.');
+    later(() => { try { runStreamHealthSweep(sweepPool); } catch {} }, 1000);
+  }, []);
+
+  const cancelCatalogLoading = useCallback(() => {
+    catalogGenerationRef.current++;
+    catalogRequestRef.current.cancel();
+    catalogTimersRef.current.forEach(clearTimeout);
+    catalogTimersRef.current = [];
+    setLoading(false);
+    setCatalogError(catalogHasItemsRef.current ? 'Showing saved catalog. Refresh cancelled.' : 'Catalog loading cancelled. You can retry or browse another section.');
   }, []);
 
   const lastLaunchedItemRef = useRef(null);
@@ -179,12 +247,15 @@ export default function App() {
   useEffect(() => {
     const handleNativeClosed = (e) => {
       setNativePlaybackActive(false);
+      const playback = lastLaunchedItemRef.current;
+      lastLaunchedItemRef.current = null;
       const curTime = e?.detail?.currentTime || 0;
       const dur = e?.detail?.duration || 0;
-      if (lastLaunchedItemRef.current && curTime > 5 && dur > 0) {
-        saveProgress(lastLaunchedItemRef.current, curTime, dur);
+      if (playback && curTime >= 5 && dur > 0) {
+        saveProgress({ ...playback.item, serverUrl: e?.detail?.serverUrl || playback.server?.url }, curTime, dur);
         setContinueWatching(getWatchHistory() || []);
       }
+      if (playback && !preparingPlaybackRef.current && lastFocusedBeforeOverlayRef.current) restoreFocus();
     };
     const handleHistoryUpdated = () => {
       setContinueWatching(getWatchHistory() || []);
@@ -195,7 +266,7 @@ export default function App() {
       window.removeEventListener('ajo-native-player-closed', handleNativeClosed);
       window.removeEventListener('ajo-watch-history-updated', handleHistoryUpdated);
     };
-  }, []);
+  }, [restoreFocus]);
 
   // v3.11.0 PERF: IPTV (16 playlists) no longer blocks startup. Kick it off
   // 1.2s after first paint so the Home tab renders instantly on low-RAM Fire
@@ -307,6 +378,26 @@ export default function App() {
       liveLoadingRef.current = false;
     }
   }, []);
+
+  // v3.17.62: derive Marathi channels from the loaded live list. Elder users
+  // get a dedicated Marathi tab — no need to hunt through the full Live TV wall.
+  useEffect(() => {
+    if (!liveItems.length) return;
+    const MARATHI_BRANDS = [
+      'zee marathi', 'colors marathi', 'sony marathi', 'star pravah', 'sun marathi',
+      'dd sahyadri', 'zee talkies', 'shemaroo marathibana', 'fakt marathi', 'chumbak tv',
+      'abp majha', 'tv9 marathi', 'zee 24 taas', 'news18 lokmat', 'saam tv', 'ndtv marathi',
+      'jai maharashtra', 'lokshahi', 'pudhari', '9x jhakaas', 'sangeet marathi', 'maiboli',
+      'think tv marathi', 'top news marathi', 'news marathi', 'marathi',
+    ];
+    const marathi = liveItems.filter((ch) => {
+      const name = String(ch.title_en || ch.title || ch.name || '').toLowerCase();
+      const lang = String(ch.lang || ch.language || '').toLowerCase();
+      if (lang === 'mr' || lang === 'marathi') return true;
+      return MARATHI_BRANDS.some((b) => name.includes(b));
+    });
+    setMarathiItems(marathi);
+  }, [liveItems]);
   useEffect(() => {
     const t = setTimeout(() => { if (!liveLoaded) loadLiveTV(); }, 1200);
     return () => clearTimeout(t);
@@ -371,208 +462,123 @@ export default function App() {
   // downloadProgress guard) and SettingsView runs its own check anyway.
 
 
-  // Handle item click (Live TV plays directly, Movies open details)
-  const handleItemClick = useCallback((item) => {
-    rememberFocus();
-    // v3.17.47: 1tamilmv torrent items play directly via the webtor.io embed.
-    // No details modal (there are no TMDB ids to enrich) — straight to player.
-    if (item.source === 'tamilmv' && Array.isArray(item.embedUrls) && item.embedUrls.length > 0) {
-      const server = {
-        id: 'webtor-0',
-        name: 'Torrent Stream (webtor.io)',
-        url: item.embedUrls[0],
-        source: 'embed',
-        type: 'embed',
-        quality: item.language ? item.language + ' HD' : 'HD',
-        provider: 'webtor.io',
-      };
-      setActivePlayback({ item, server });
-      return;
-    }
-    if (item.is_live || item.type === 'live' || item.year === 'LIVE') {
-      const allServers = Array.isArray(item.players) && item.players.length > 0
-        ? item.players
-        : Array.isArray(item.player) && item.player.length > 0
-          ? item.player
-          : (item.url ? [{ url: item.url, source: 'm3u8' }] : []);
-      const server = allServers[0];
-      const url = server?.url || item.url;
-
-      // Android TV / Fire TV: go straight to native ExoPlayer activity with fallbacks and channel list
-      if (url && shouldPreferNativePlayer()) {
-        const title = item.title_en || item.title || item.name || 'Live Channel';
-        let channelIndex = 0;
-        let channelsList = [];
-        if (Array.isArray(liveItems) && liveItems.length > 0) {
-          channelIndex = liveItems.findIndex(ch =>
-            (ch.id && item.id && ch.id === item.id) ||
-            (ch.url && item.url && ch.url === item.url) ||
-            (ch.name && item.name && ch.name === item.name) ||
-            (ch.title && item.title && ch.title === item.title)
-          );
-          if (channelIndex < 0) channelIndex = 0;
-          channelsList = liveItems.map((ch, idx) => {
-            const chServers = Array.isArray(ch.players) && ch.players.length > 0
-              ? ch.players
-              : Array.isArray(ch.player) && ch.player.length > 0
-                ? ch.player
-                : (ch.url ? [{ url: ch.url, source: 'm3u8' }] : []);
-            const chUrl = chServers[0]?.url || ch.url;
-            const fallbacks = chServers.slice(1).map(s => s.url).filter(Boolean);
-            return {
-              title: ch.title_en || ch.title || ch.name || `Channel ${idx + 1}`,
-              url: chUrl,
-              fallbacks,
-              logo: ch.logo || ch.poster || ch.image || '',
-              category: ch.category || ch.genre || ch.group || '',
-              channelNumber: idx + 1,
-              // v3.17.15: carry DRM + per-channel headers so the native player
-              // can tune ClearKey (jio) channels when zapping too
-              drm: ch.drm || null,
-              headers: ch.headers || null,
-            };
-          }).filter(ch => ch.url);
-        }
-        if (playInNativePlayer(url, title, true, allServers, 0, channelsList, channelIndex, item.drm || null, item.headers || null)) return;
+  // Snapshot the OUTGOING web session before React removes its media element.
+  // This also covers Next Episode, Live zapping, cast and deep-link replacement.
+  const saveOutgoingPlayback = useCallback(() => {
+    const outgoing = activePlaybackRef.current;
+    if (!outgoing) return;
+    const video = document.querySelector('.tv-player-container video') || document.querySelector('video');
+    if (video) {
+      const time = Number(video.currentTime), duration = Number(video.duration);
+      if (!isLiveMedia(outgoing.item) && time >= 5 && Number.isFinite(time) && duration > 0 && Number.isFinite(duration)) {
+        const currentUrl = /^https?:/.test(video.currentSrc || '') ? video.currentSrc : outgoing.server?.url;
+        saveProgress({ ...outgoing.item, serverUrl: currentUrl }, time, duration);
+        setContinueWatching(getWatchHistory() || []);
       }
-
-      setActivePlayback({ item, server });
-    } else {
-      setSelectedItem(item);
+      try { video.pause(); } catch {}
     }
-  }, [rememberFocus, liveItems]);
+    activePlaybackRef.current = null;
+    setActivePlayback(null);
+  }, []);
 
-  // Start playback from modal or details
-  const handleStartPlayback = useCallback(async (item, server = null, episodes = [], episodeIndex = 0) => {
+  // Every playback entry point shares one cancellable, latest-wins request.
+  // Providers remain fail-soft, but every awaited stage has a deadline.
+  const handleStartPlayback = useCallback(async (item, server = null, episodes = [], episodeIndex = 0, options = {}) => {
+    if (!item) return;
     rememberFocus();
+    const request = playbackGateRef.current.begin();
+    const retry = { item, server, episodes, episodeIndex, options };
+    playbackRetryRef.current = retry;
+    preparingPlaybackRef.current = { requestId: request.id, item, status: 'loading' };
+    setPreparingPlayback(preparingPlaybackRef.current);
+    setShowExitConfirm(false);
     setSelectedItem(null);
-
-    // AUTO-ID-RESOLUTION (unlock): if the item has a TMDB id but no IMDb id,
-    // resolve it now so generateUniversalServers() builds the FULL mirror
-    // queue. This is what makes every TMDB catalog title playable.
-    let resolvedItem = item;
+    saveOutgoingPlayback();
     try {
-      const { enrichWithImdb } = await import('./api/tmdb');
-      resolvedItem = await enrichWithImdb(item);
-    } catch {}
-
-    const episodeInfo = Array.isArray(episodes) && episodes[episodeIndex]
-      ? episodes[episodeIndex]
-      : (resolvedItem.season_number || resolvedItem.episode_number ? resolvedItem : null);
-    let allServers = generateUniversalServers(resolvedItem, episodeInfo);
-    // v3.16.0: dual direct-stream resolvers (vidy HLS + vidsrc MP4) — raw video
-    // in OUR player: no ads, no embed pages, real seek. Prepended, fail-soft.
-    try {
-      const resolverTmdbId = resolvedItem.tmdb_id
-        || (typeof resolvedItem.id === 'string' ? Number((resolvedItem.id.match(/tmdb-(?:ep-)?(\d+)/) || [])[1]) : null);
-      if (resolverTmdbId && Number.isFinite(resolverTmdbId)) {
-        const { resolveVidyDirect, resolveVidsrcDirect, resolveVidriftDirect } = await import('./api/directResolver');
-        const isSeriesItem = Boolean(episodeInfo) || resolvedItem.type === 'series' || resolvedItem.type === 'tv' || resolvedItem.category === 'serials';
-        const mediaType = isSeriesItem ? 'tv' : 'movie';
-        const season = episodeInfo?.season_number || episodeInfo?.season || resolvedItem.season_number || 1;
-        const episode = episodeInfo?.episode_number || episodeInfo?.episode || resolvedItem.episode_number || 1;
-        const budget = new Promise((res) => setTimeout(() => res('timeout'), 1500));
-        let hevcOk = true;
-        try { hevcOk = !!(window.MediaSource && MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"')); } catch {}
-        const [vidy, vidsrc, vidrift] = await Promise.all([
-          Promise.race([
-            resolveVidyDirect({
-              title: resolvedItem.series_title || resolvedItem.title_en || resolvedItem.title || resolvedItem.name || '',
-              year: parseInt(resolvedItem.year, 10) || '',
-              tmdbId: resolverTmdbId,
-              imdbId: resolvedItem.imdb_id || resolvedItem.imdb || '',
-              mediaType, season, episode,
-            }),
-            budget,
-          ]).then(r => (Array.isArray(r) ? r : [])),
-          Promise.race([
-            resolveVidsrcDirect({ tmdbId: resolverTmdbId, mediaType, season, episode }),
-            budget,
-          ]).then(r => (Array.isArray(r) ? r : [])),
-          Promise.race([
-            resolveVidriftDirect({ tmdbId: resolverTmdbId, mediaType, season, episode, hevcOk }),
-            budget,
-          ]).then(r => (Array.isArray(r) ? r : [])),
-        ]);
-        const direct = [...vidy, ...vidrift, ...vidsrc];
-        if (direct.length > 0) {
-          allServers = [...direct.map((s, i) => ({
-            id: `direct-${i}`,
-            name: s.label,
-            url: s.url,
-            // web path (hls.js/<video>) can't send Referer — VPS proxy can
-            // v3.17.30: VPS proxy removed — native player sends headers directly.
-            // Direct streams with Referer headers play in native player (KExoPlayer).
-            // Web player cannot send Referer, so native handoff is automatic.
-            proxyUrl: undefined,
-            source: s.source || 'hls',
-            quality: s.quality,
-            headers: s.headers,
-            subtitles: s.subtitles || [],
-            provider: s.source === 'mp4' ? 'vidsrc-direct' : 'vidy-direct'
-          })), ...allServers];
-        }
-      }
-    } catch {}
-    try {
-      if (resolvedItem?.moviboxId) {
-        const { getMoviboxStreams } = await import('./api/movibox');
-        const streams = await getMoviboxStreams(resolvedItem, episodeInfo);
-        const moviboxServers = streams.map((s, i) => ({
-          id: `movibox-${s.resolution}-${i}`,
-          name: `Movibox ${s.resolution}p${Number(s.resolution) >= 1080 ? ' HD' : ''}`,
-          url: s.url,
-          source: 'mp4',
-          quality: `${s.resolution}p`,
-          provider: 'movibox'
-        }));
-        if (moviboxServers.length > 0) allServers = [...moviboxServers, ...allServers];
-      }
-    } catch {}
-    // VPS health ranking: healthy mirrors first, dead ones last
-    try {
-      allServers = await getRankedServers(allServers);
-    } catch {}
-    // Stremio addon streams: append direct-playable URLs from installed addons
-    try {
-      const addonStreams = await getAddonStreams(resolvedItem);
-      for (const s of addonStreams) {
-        allServers.push({
-          id: `addon-${s.addonName}-${allServers.length}`,
-          name: `${s.name}${s.quality ? ' (' + s.quality + ')' : ''}`,
-          url: s.url,
-          source: s.source,
-          quality: s.quality || 'Auto',
-          provider: s.addonName
+      if (isNativePlaybackActive()) await releaseNativePlayback(request, window, () => nativePlayerControl('STOP'));
+      if (!request.isCurrent()) return;
+      let playback;
+      if (isLiveMedia(item)) {
+        playback = livePlayback(item, liveItems, server);
+      } else if (item.source === 'tamilmv' && item.embedUrls?.length) {
+        const sources = item.embedUrls.map((url, index) => ({ id: `webtor-${index}`, name: 'Torrent Stream (webtor.io)', url, source: 'embed', type: 'embed', quality: item.language || 'Auto', provider: 'webtor.io' }));
+        playback = { item, server: server || sources[0], allServers: sources, episodes, episodeIndex, resumePosition: 0 };
+      } else {
+        playback = await prepareTvPlayback({ ...retry, request }, {
+          generate: generateUniversalServers, rank: getRankedServers, progress: getWatchProgress, addons: getAddonStreams,
+          enrich: async target => (await import('./api/tmdb')).enrichWithImdb(target),
+          movibox: async (target, episode) => (await import('./api/movibox')).getMoviboxStreams(target, episode),
+          direct: async (target, episodeInfo) => {
+            const tmdbId = Number(target.tmdb_id || (String(target.id || '').match(/tmdb-(?:ep-)?(\d+)/) || [])[1]);
+            if (!tmdbId || !Number.isFinite(tmdbId)) return [];
+            const { resolveVidyDirect, resolveVidsrcDirect, resolveVidriftDirect } = await import('./api/directResolver');
+            let hevcOk = true;
+            try { hevcOk = !!window.MediaSource?.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"'); } catch {}
+            const args = { tmdbId, mediaType: episodeInfo ? 'tv' : 'movie', season: target.season_number || target.season || 1, episode: target.episode_number || target.episode || 1 };
+            return [
+              resolveVidyDirect({ ...args, title: target.series_title || target.title_en || target.title || target.name || '', year: parseInt(target.year, 10) || '', imdbId: target.imdb_id || target.imdb || '' }),
+              resolveVidriftDirect({ ...args, hevcOk }), resolveVidsrcDirect(args),
+            ];
+          },
+          onStage: message => {
+            if (request.isCurrent()) {
+              preparingPlaybackRef.current = { requestId: request.id, item, status: 'loading', message };
+              setPreparingPlayback(preparingPlaybackRef.current);
+            }
+          },
         });
       }
-    } catch {}
-
-    let selectedSrv = server;
-    if (episodeInfo && selectedSrv) {
-      const epSeason = episodeInfo.season_number || episodeInfo.season || 1;
-      const epEpisode = episodeInfo.episode_number || episodeInfo.episode || (episodeIndex + 1);
-      const srvUrl = selectedSrv.url || '';
-      const containsCorrectSeason = srvUrl.includes(`/${epSeason}/`) || srvUrl.includes(`-${epSeason}-`) || srvUrl.includes(`s=${epSeason}`);
-      const containsCorrectEpisode = srvUrl.includes(`/${epEpisode}`) || srvUrl.includes(`-${epEpisode}`) || srvUrl.includes(`e=${epEpisode}`);
-      if (!containsCorrectSeason || !containsCorrectEpisode) {
-        selectedSrv = allServers[0];
+      // Restart is explicit for native AND TVPlayer (which reads history on mount).
+      if (!request.isCurrent()) return;
+      playback = { ...playback, requestId: request.id };
+      if (options.restart) { deleteHistoryItem(playback.item); setContinueWatching(getWatchHistory() || []); }
+      const title = playback.item.title_en || playback.item.title || playback.item.name || 'Video Stream';
+      // Pass actual source objects. The existing bridge keeps each URL's own
+      // headers/DRM; reducing to strings here discards required credentials.
+      if (shouldPreferNativePlayer()) {
+        if (!request.isCurrent()) return;
+        const launched = playInNativePlayer(playback.server, title, isLiveMedia(playback.item), playback.allServers,
+          playback.resumePosition * 1000, playback.channels || null, playback.channelIndex || 0);
+        if (launched) {
+          lastLaunchedItemRef.current = playback;
+          preparingPlaybackRef.current = null;
+          setPreparingPlayback(null);
+          playbackRetryRef.current = null;
+          return;
+        }
       }
-    } else if (!selectedSrv) {
-      selectedSrv = allServers[0];
+      // A failed/unavailable native bridge falls back without claiming a launch.
+      if (!request.isCurrent()) return;
+      lastLaunchedItemRef.current = null;
+      activePlaybackRef.current = playback;
+      setActivePlayback(playback);
+      preparingPlaybackRef.current = null;
+      setPreparingPlayback(null);
+      playbackRetryRef.current = null;
+    } catch (error) {
+      if (!request.isCurrent()) return;
+      preparingPlaybackRef.current = { requestId: request.id, item, status: 'error', message: error?.message || 'Playback could not be prepared. Try again.' };
+      setPreparingPlayback(preparingPlaybackRef.current);
     }
-    const url = selectedSrv?.url || item?.url;
-    const isLiveItem = Boolean(item?.is_live || item?.type === 'live' || item?.year === 'LIVE');
-    lastLaunchedItemRef.current = resolvedItem;
-    if (url && shouldPreferNativePlayer()) {
-      const title = item?.title_en || item?.title || item?.name || 'Video Stream';
-      const progress = getWatchProgress(resolvedItem);
-      const startMs = progress && progress.currentTime ? progress.currentTime * 1000 : 0;
-      if (playInNativePlayer(url, title, isLiveItem, allServers, startMs)) return;
-    }
+  }, [rememberFocus, saveOutgoingPlayback, liveItems]);
 
-    setActivePlayback({ item: resolvedItem, server: selectedSrv, allServers, episodes, episodeIndex });
-  }, [rememberFocus]);
+  const retryPreparingPlayback = useCallback(() => {
+    const retry = playbackRetryRef.current;
+    if (retry) return handleStartPlayback(retry.item, retry.server, retry.episodes, retry.episodeIndex, retry.options);
+  }, [handleStartPlayback]);
+
+  // Live keeps its channel queue and bypasses VOD resolution, but never the gate.
+  const handleItemClick = useCallback((item) => {
+    if (!item) return;
+    if (isLiveMedia(item) || (item.source === 'tamilmv' && item.embedUrls?.length)) return handleStartPlayback(item);
+    rememberFocus();
+    playbackGateRef.current.cancel();
+    preparingPlaybackRef.current = null;
+    setPreparingPlayback(null);
+    playbackRetryRef.current = null;
+    saveOutgoingPlayback();
+    setSelectedItem(item);
+  }, [handleStartPlayback, rememberFocus, saveOutgoingPlayback]);
 
   // v3.12.77: the details modal was staying MOUNTED under the native player
   // (the ghost-text bleed-through behind the OSD). Dismiss it the moment a
@@ -581,16 +587,39 @@ export default function App() {
     if (activePlayback && selectedItem) setSelectedItem(null);
   }, [activePlayback]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleClosePlayer = useCallback((lastTime, duration) => {
-    if (activePlayback && typeof lastTime === 'number' && lastTime > 5 && duration > 0) {
-      saveProgress(activePlayback.item, lastTime, duration);
+    const playback = activePlaybackRef.current;
+    if (playback && Number.isFinite(lastTime) && lastTime >= 5 && Number.isFinite(duration) && duration > 0) {
+      saveProgress({ ...playback.item, serverUrl: playback.server?.url }, lastTime, duration);
       setContinueWatching(getWatchHistory() || []);
+    } else {
+      saveOutgoingPlayback();
     }
+    playbackGateRef.current.cancel();
+    preparingPlaybackRef.current = null;
+    playbackRetryRef.current = null;
+    setPreparingPlayback(null);
+    activePlaybackRef.current = null;
     setActivePlayback(null);
-
-    // Re-focus the card the user launched from (v3.10.0), falling back to
-    // the old first-card behavior when the element is gone.
     restoreFocus();
-  }, [activePlayback, restoreFocus]);
+  }, [saveOutgoingPlayback, restoreFocus]);
+
+  const stayInApp = useCallback(() => {
+    setShowExitConfirm(false);
+    const invoker = exitInvokerRef.current;
+    exitInvokerRef.current = null;
+    clearTimeout(restoreFocusTimerRef.current);
+    restoreFocusTimerRef.current = setTimeout(() => {
+      if (invoker && document.contains(invoker)) invoker.focus({ preventScroll: true });
+    }, 0);
+  }, []);
+
+  useEffect(() => {
+    const selector = preparingPlayback ? '.tv-preparing-dialog [data-preparation-action]'
+      : showExitConfirm ? '.tv-exit-dialog button' : null;
+    if (!selector) return;
+    const timer = setTimeout(() => document.querySelector(selector)?.focus({ preventScroll: true }), 0);
+    return () => clearTimeout(timer);
+  }, [preparingPlayback?.requestId, preparingPlayback?.status, showExitConfirm]);
 
   // v3.17.7: ajo:// deep links from the Home launcher — live channel cards, Continue Watching
   // resume rows, and voice search. Cold links arrive via consumeDeepLink on mount, warm links via
@@ -599,6 +628,7 @@ export default function App() {
     if (!dl || !dl.route) return;
     try {
       if (dl.route === 'search') {
+        if (preparingPlaybackRef.current) cancelPreparingPlayback();
         setSearchPrefill(dl.q || '');
         setActiveTab('search');
         return;
@@ -633,7 +663,7 @@ export default function App() {
         if (ch) { pendingLiveRef.current = null; handleItemClick(ch); }
       }
     } catch { /* a bad link must never break the app */ }
-  }, [liveItems, liveLoaded, loadLiveTV, handleItemClick, handleStartPlayback]);
+  }, [liveItems, liveLoaded, loadLiveTV, handleItemClick, handleStartPlayback, cancelPreparingPlayback]);
 
   // The live catalog may land after the link did.
   useEffect(() => {
@@ -654,44 +684,28 @@ export default function App() {
     syncContinueToNative();
   }, [routeDeepLink]);
 
-  // Global Remote Back Handler
+  // One Back owner: preparation, confirmation/modal, player drawer/player,
+  // provider/settings, then the ordinary navigation/exit path.
   const handleBack = useCallback(() => {
-    // v3.10.0 FIX: with the player's channels/servers/audio drawer open, Back
-    // must close the drawer first — not kill playback and lose the resume
-    // position. TVPlayer's own keydown handler performs the close.
-    if (activePlayback && window.__ajoPlayerDrawerOpen) return;
-    if (activePlayback) {
-      const video = document.querySelector('video');
-      const curTime = video ? (video.currentTime || 0) : 0;
-      const dur = video ? (video.duration || 0) : 0;
-      handleClosePlayer(curTime, dur);
-      return;
-    }
-    if (otaPrompt) {
-      dismissOtaPrompt();
-      return;
-    }
-    if (selectedItem) {
-      setSelectedItem(null);
-      restoreFocus();
-      return;
-    }
+    const surface = backSurface({
+      preparing: preparingPlaybackRef.current, exitConfirm: showExitConfirm,
+      details: selectedItem, playerDrawer: activePlayback && window.__ajoPlayerDrawerOpen,
+      player: activePlayback, ota: otaPrompt, provider: activeProvider, settings: activeTab === 'settings',
+    });
+    if (surface === 'cancel-preparing') { cancelPreparingPlayback(); return; }
+    if (surface === 'stay') { stayInApp(); return; }
+    if (surface === 'details') { setSelectedItem(null); restoreFocus(); return; }
+    if (surface === 'player-drawer') return; // TVPlayer closes its own drawer.
+    if (surface === 'player') { handleClosePlayer(); return; }
+    if (surface === 'ota') { dismissOtaPrompt(); return; }
+    if (surface === 'provider') { setActiveProvider(null); return; }
+    if (surface === 'settings') { setActiveTab('home'); return; }
     if (activeTab === 'search') {
-      // First Back in Search releases the input focus (for the on-screen
-      // keyboard), second Back leaves the tab. Prevents accidental ejection.
       const ae = document.activeElement;
-      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
-        try { ae.blur(); } catch {}
-        return;
-      }
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) { try { ae.blur(); } catch {} return; }
     }
-    if (activeTab !== 'home') {
-      setActiveTab('home');
-      return;
-    }
-    // v3.17.53: on Home, the first Back press from content opens the left rail.
-    // This gives every remote a second fast path to navigation without changing
-    // the existing two-step exit guard when the rail already owns focus.
+    if (activeTab !== 'home') { setActiveTab('home'); return; }
+    // Keep the remote-first Home -> rail -> confirmation sequence.
     const focused = document.activeElement;
     const nav = document.querySelector('.tv-header');
     if (nav && (!focused || !nav.contains(focused))) {
@@ -701,21 +715,9 @@ export default function App() {
         return;
       }
     }
-    // On Home tab with nothing open: exit app cleanly via native interface
-    // v3.17.24: show a confirm dialog first — accidental exits are the #1
-    // complaint on TV apps. Two-step: first Back shows the dialog, second
-    // Back (or OK on "Exit") actually exits.
-    if (!confirmExitRef.current) {
-      confirmExitRef.current = true;
-      setShowExitConfirm(true);
-      setTimeout(() => { confirmExitRef.current = false; setShowExitConfirm(false); }, 4000);
-      return;
-    }
-    setShowExitConfirm(false);
-    if (window.AndroidNativePlayer && typeof window.AndroidNativePlayer.exitApp === 'function') {
-      window.AndroidNativePlayer.exitApp();
-    }
-  }, [activePlayback, otaPrompt, selectedItem, activeTab, handleClosePlayer, restoreFocus]);
+    exitInvokerRef.current = document.activeElement;
+    setShowExitConfirm(true);
+  }, [activePlayback, otaPrompt, selectedItem, activeTab, activeProvider, showExitConfirm, handleClosePlayer, restoreFocus, cancelPreparingPlayback, stayInApp]);
 
   // ---- CAST RECEIVER (bug fix): the TV app previously never listened for
   // cast messages, so the phone's "Play on TV" button did nothing. Handle
@@ -746,18 +748,11 @@ export default function App() {
             const castEpisode = (msg.seasonNumber || msg.episodeNumber)
               ? { season_number: Number(msg.seasonNumber) || 1, episode_number: Number(msg.episodeNumber) || 1, tmdb_id: msg.tmdbId || castItem.tmdb_id || null }
               : null;
-            const servers = generateUniversalServers(castItem, castEpisode);
-            const chosen = msg.server && msg.server.url ? msg.server : servers[0];
-            const url = chosen?.url || castItem.url;
-            if (!url) return;
-            const title = castItem.title_en || castItem.title || castItem.name || 'Cast from Phone';
-            const isLiveItem = Boolean(castItem.is_live || castItem.type === 'live' || castItem.year === 'LIVE');
-            setSelectedItem(null);
-            setActivePlayback(null);
-            if (shouldPreferNativePlayer()) {
-              if (playInNativePlayer(url, title, isLiveItem, servers)) return;
-            }
-            setActivePlayback({ item: castItem, server: chosen });
+            const target = castEpisode ? buildEpisodeItem(castItem, castEpisode) : { ...castItem };
+            // The cast's selected source is explicitly for this requested episode;
+            // keep its auth, not the previous episode URLs on the series object.
+            if (msg.server?.url) target.players = [msg.server];
+            handleStartPlayback(target, msg.server?.url ? msg.server : null, [], 0, { restart: Boolean(msg.restart) });
           } else if (msg.type === 'REMOTE_COMMAND') {
             const cmd = String(msg.command || '');
             // v3.11.1: when the native ExoPlayer owns playback, the WebView
@@ -792,6 +787,7 @@ export default function App() {
               case 'SEEK_FORWARD': if (video) video.currentTime = Math.min((video.currentTime || 0) + 10, video.duration || Infinity); break;
               case 'SEEK_BACK': if (video) video.currentTime = Math.max((video.currentTime || 0) - 10, 0); break;
               case 'BACK': handleBack(); break;
+              case 'STOP': handleClosePlayer(); break;
               case 'HOME': handleClosePlayer(); setActiveTab('home'); break;
               // v3.12.50: D-pad navigation and channel zapping used to fall into
               // `default:` and vanish — re-publish them as keyboard events so the
@@ -808,12 +804,10 @@ export default function App() {
               default: break;
             }
           } else if (msg.type === 'NAV_TAB' && msg.tab) {
+            if (preparingPlaybackRef.current) cancelPreparingPlayback();
             setActiveTab(String(msg.tab));
           } else if (msg.type === 'WATCHLIST_SYNC' && Array.isArray(msg.items)) {
-            import('./api/watchlistSync').then(({ mergeRemoteWatchlist }) => {
-              const merged = mergeRemoteWatchlist(msg.items);
-              setWatchlist(merged);
-            }).catch(() => {});
+            setWatchlist(mergeWatchlistItems(msg.items));
           }
         } catch (err) {
           console.warn('[AJO-CAST] handler error:', err);
@@ -821,14 +815,15 @@ export default function App() {
       });
     }).catch(() => {});
     return () => { cancelled = true; if (unsubscribe) unsubscribe(); };
-  }, [handleBack]);
+  }, [handleBack, handleStartPlayback, handleClosePlayer, cancelPreparingPlayback]);
 
   // Spatial Navigation Hook
-  const hasAnyModal = Boolean(selectedItem || activePlayback || otaPrompt);
+  const hasAnyModal = Boolean(preparingPlayback || showExitConfirm || selectedItem || activePlayback || otaPrompt);
   const { focusInitial } = useSpatialNavigation({
     onBack: handleBack,
     isModalOpen: hasAnyModal,
-    modalSelector: selectedItem ? '.tv-modal-card' : activePlayback ? '.tv-player-container' : '.tv-modal-card, .modal-card, .worldwide-filter-modal-content',
+    modalSelector: preparingPlayback ? '.tv-preparing-dialog' : showExitConfirm ? '.tv-exit-dialog'
+      : selectedItem ? '.tv-modal-card' : activePlayback ? '.tv-player-container' : '.tv-modal-card, .modal-card, .worldwide-filter-modal-content',
   });
 
   // Focus initial element ONLY when the tab actually changed (v3.10.0).
@@ -837,7 +832,7 @@ export default function App() {
   useEffect(() => {
     if (prevTabRef.current === activeTab) return;
     prevTabRef.current = activeTab;
-    if (!selectedItem && !activePlayback) {
+    if (!selectedItem && !activePlayback && !preparingPlayback && !showExitConfirm) {
       // v3.12.66: Search is a TYPE-FIRST screen — focus the input so typed
       // characters land in the field instead of vanishing into the page.
       if (activeTab === 'search') {
@@ -846,7 +841,7 @@ export default function App() {
         focusInitial('.tv-nav-pill.active, .tv-hero, .tv-card');
       }
     }
-  }, [activeTab, selectedItem, activePlayback, focusInitial]);
+  }, [activeTab, selectedItem, activePlayback, preparingPlayback, showExitConfirm, focusInitial]);
 
 
   // Featured Spotlight Hero Items — MovieBox-style multi-item carousel
@@ -938,9 +933,11 @@ export default function App() {
         <SplashScreen onDone={() => { window.__ajoSplashShown = true; setShowSplash(false); }} />
       )}
       {/* v3.17.53: fixed remote-first left navigation rail */}
+      <div style={{ display: 'contents' }} inert={Boolean(preparingPlayback || selectedItem || activePlayback || showExitConfirm)}>
       <GoogleTVHeader
         activeTab={activeTab}
         onSelectTab={(tab) => {
+          if (preparingPlaybackRef.current) cancelPreparingPlayback();
           setActiveTab(tab);
           setActiveProvider(null);
           // v3.12.88: every tab opens at its TOP. Without this the new page
@@ -961,13 +958,19 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="tv-main-content">
-        {loading ? (
+        {loading && !catalogHasItemsRef.current && ['home', 'movies', 'series'].includes(activeTab) ? (
           <div className="tv-center-state">
             <div className="tv-spinner" />
-            <p style={{ fontWeight: 700, marginTop: 16 }}>Loading Catalog & Live Channels...</p>
+            <p role="status" style={{ fontWeight: 700, marginTop: 16 }}>Loading catalog…</p>
+            <p style={{ fontSize: 18, color: '#cad9cf', marginTop: 12 }}>Live TV, Search and Settings remain available.</p>
+            <button className="tv-btn-secondary" style={{ marginTop: 24 }} onClick={cancelCatalogLoading}>Cancel loading</button>
           </div>
         ) : (
           <>
+            {catalogError && ['home', 'movies', 'series'].includes(activeTab) && <section role="status" style={{ padding: '20px 32px', color: '#cad9cf', fontSize: 18 }}>
+              <p style={{ marginBottom: 12 }}>{catalogError}</p>
+              <button className="tv-btn-secondary" onClick={loadData}>Retry catalog</button>
+            </section>}
             {/* 🏠 HOME TAB — StreamFlix-style curated feed (v3.12.83): one
                 cinematic hero banner, then clean content-type rails in
                 engagement order. No cluttered sub-tab bar. */}
@@ -1106,6 +1109,16 @@ export default function App() {
               <MediaGridView
                 title="Live Sports"
                 items={sportsItems}
+                isLive={true}
+                onSelectItem={handleItemClick}
+              />
+            )}
+
+            {/* 🇮🇳 MARATHI TAB (v3.17.62: dedicated tab for elder users) */}
+            {activeTab === 'marathi' && (
+              <MediaGridView
+                title="🇮🇳 मराठी — Live Marathi Channels"
+                items={marathiItems}
                 isLive={true}
                 onSelectItem={handleItemClick}
               />
@@ -1265,12 +1278,32 @@ export default function App() {
           </>
         )}
       </main>
+      </div>
+
+      {/* Preparation owns focus and Back while providers are being resolved. */}
+      {preparingPlayback && (
+        <div className="tv-modal-overlay" style={{ zIndex: 1100 }}>
+          <section className="tv-modal-card tv-title-details tv-preparing-dialog" role="dialog" aria-modal="true" aria-labelledby="tv-preparing-title" style={{ display: 'block', width: 'min(640px, 90vw)', padding: 32 }}>
+            <h1 id="tv-preparing-title" style={{ fontSize: 28, marginBottom: 12 }}>
+              {preparingPlayback.status === 'error' ? 'Playback unavailable' : 'Preparing playback'}
+            </h1>
+            <p style={{ fontSize: 21, marginBottom: 12 }}>{preparingPlayback.item.title_en || preparingPlayback.item.title || preparingPlayback.item.name}</p>
+            <p role={preparingPlayback.status === 'error' ? 'alert' : 'status'} aria-live="polite" style={{ color: '#cad9cf', fontSize: 18, lineHeight: 1.5, marginBottom: 24 }}>
+              {preparingPlayback.message || 'Finding available sources. Press Back to cancel.'}
+            </p>
+            <div style={{ display: 'flex', gap: 16 }}>
+              {preparingPlayback.status === 'error' && <button className="tv-btn-primary" data-preparation-action="retry" onClick={retryPreparingPlayback}>Retry</button>}
+              <button className="tv-btn-secondary" data-preparation-action="cancel" onClick={cancelPreparingPlayback}>Cancel</button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* Media Details Popup Modal */}
       {selectedItem && (
         <MediaDetailsModal
           item={selectedItem}
-          onClose={() => setSelectedItem(null)}
+          onClose={() => { setSelectedItem(null); restoreFocus(); }}
           onStartPlayback={handleStartPlayback}
         />
       )}
@@ -1278,6 +1311,7 @@ export default function App() {
       {/* Fullscreen TV Player */}
       {activePlayback && (
         <TVPlayer
+          key={activePlayback.requestId}
           item={activePlayback.item}
           server={activePlayback.server}
           allServers={activePlayback.allServers}
@@ -1285,20 +1319,7 @@ export default function App() {
           episodes={activePlayback.episodes}
           currentEpisodeIndex={activePlayback.episodeIndex}
           onSelectEpisode={(ep, idx) => {
-            const seriesItem = activePlayback.item;
-            const fullEpItem = {
-              ...seriesItem,
-              ...ep,
-              title: `${seriesItem.series_title || seriesItem.title?.split(' - S')[0] || seriesItem.name} - S${ep.season_number || 1}E${ep.episode_number || (idx + 1)}${ep.name && !ep.name.startsWith('Episode') ? `: ${ep.name}` : ''}`,
-              series_title: seriesItem.series_title || seriesItem.title?.split(' - S')[0] || seriesItem.name,
-              season: ep.season_number || 1,
-              season_number: ep.season_number || 1,
-              episode: ep.episode_number || (idx + 1),
-              episode_number: ep.episode_number || (idx + 1),
-              type: 'series',
-              category: 'serials',
-              tmdb_id: seriesItem.tmdb_id || ep.tmdb_id
-            };
+            const fullEpItem = buildEpisodeItem(activePlayback.item, ep, idx);
             handleStartPlayback(fullEpItem, null, activePlayback.episodes, idx);
           }}
           onSelectChannel={(ch) => handleItemClick(ch)}
@@ -1313,12 +1334,12 @@ export default function App() {
           background: 'rgba(4, 8, 16, 0.85)', display: 'flex',
           alignItems: 'center', justifyContent: 'center', zIndex: 1000
         }}>
-          <div style={{
+          <div className="tv-title-details tv-exit-dialog" role="dialog" aria-modal="true" aria-labelledby="tv-exit-title" style={{
             background: '#16181f', border: '1px solid rgba(255,255,255,0.12)',
             borderRadius: '16px', padding: '32px 40px', textAlign: 'center',
             boxShadow: '0 20px 40px rgba(0,0,0,0.8)', maxWidth: '400px'
           }}>
-            <div style={{ fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 8 }}>
+            <div id="tv-exit-title" style={{ fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 8 }}>
               Exit AJO TV?
             </div>
             <div style={{ fontSize: 15, color: '#94a3b8', marginBottom: 24 }}>
@@ -1327,7 +1348,7 @@ export default function App() {
             <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
               <button
                 tabIndex={0}
-                onClick={() => { setShowExitConfirm(false); confirmExitRef.current = false; }}
+                onClick={stayInApp}
                 style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 10, padding: '12px 28px', color: '#e2e8f0', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
               >
                 Stay

@@ -41,6 +41,7 @@ export default function App() {
   const [hollywoodItems, setHollywoodItems] = useState([]);
   const [seriesItems, setSeriesItems] = useState([]);
   const [sportsItems, setSportsItems] = useState([]);
+  const [marathiItems, setMarathiItems] = useState([]);
   const [continueWatching, setContinueWatching] = useState([]);
   const [tmdbTrending, setTmdbTrending] = useState([]);
   const [tmdbMovies, setTmdbMovies] = useState([]);
@@ -307,6 +308,26 @@ export default function App() {
       liveLoadingRef.current = false;
     }
   }, []);
+
+  // v3.17.62: derive Marathi channels from the loaded live list. Elder users
+  // get a dedicated Marathi tab — no need to hunt through the full Live TV wall.
+  useEffect(() => {
+    if (!liveItems.length) return;
+    const MARATHI_BRANDS = [
+      'zee marathi', 'colors marathi', 'sony marathi', 'star pravah', 'sun marathi',
+      'dd sahyadri', 'zee talkies', 'shemaroo marathibana', 'fakt marathi', 'chumbak tv',
+      'abp majha', 'tv9 marathi', 'zee 24 taas', 'news18 lokmat', 'saam tv', 'ndtv marathi',
+      'jai maharashtra', 'lokshahi', 'pudhari', '9x jhakaas', 'sangeet marathi', 'maiboli',
+      'think tv marathi', 'top news marathi', 'news marathi', 'marathi',
+    ];
+    const marathi = liveItems.filter((ch) => {
+      const name = String(ch.title_en || ch.title || ch.name || '').toLowerCase();
+      const lang = String(ch.lang || ch.language || '').toLowerCase();
+      if (lang === 'mr' || lang === 'marathi') return true;
+      return MARATHI_BRANDS.some((b) => name.includes(b));
+    });
+    setMarathiItems(marathi);
+  }, [liveItems]);
   useEffect(() => {
     const t = setTimeout(() => { if (!liveLoaded) loadLiveTV(); }, 1200);
     return () => clearTimeout(t);
@@ -475,7 +496,7 @@ export default function App() {
         const mediaType = isSeriesItem ? 'tv' : 'movie';
         const season = episodeInfo?.season_number || episodeInfo?.season || resolvedItem.season_number || 1;
         const episode = episodeInfo?.episode_number || episodeInfo?.episode || resolvedItem.episode_number || 1;
-        const budget = new Promise((res) => setTimeout(() => res('timeout'), 1500));
+        const budget = new Promise((res) => setTimeout(() => res('timeout'), 3500)); // v3.17.59: increased from 1500ms to fix "content not indexed" on first play
         let hevcOk = true;
         try { hevcOk = !!(window.MediaSource && MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"')); } catch {}
         const [vidy, vidsrc, vidrift] = await Promise.all([
@@ -1110,6 +1131,16 @@ export default function App() {
               <MediaGridView
                 title="Live Sports"
                 items={sportsItems}
+                isLive={true}
+                onSelectItem={handleItemClick}
+              />
+            )}
+
+            {/* 🇮🇳 MARATHI TAB (v3.17.62: dedicated tab for elder users) */}
+            {activeTab === 'marathi' && (
+              <MediaGridView
+                title="🇮🇳 मराठी — Live Marathi Channels"
+                items={marathiItems}
                 isLive={true}
                 onSelectItem={handleItemClick}
               />

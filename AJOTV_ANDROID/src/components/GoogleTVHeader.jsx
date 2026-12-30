@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Home, Film, Tv, Radio, Search, Settings } from 'lucide-react';
+import { Home, Film, Tv, Radio, Search, Settings, Globe } from 'lucide-react';
 
 export function GoogleTVHeader({ activeTab, onSelectTab }) {
   const [timeStr, setTimeStr] = useState('');
@@ -14,12 +14,13 @@ export function GoogleTVHeader({ activeTab, onSelectTab }) {
     return () => clearInterval(interval);
   }, []);
 
-  // v3.17.53: six permanent destinations only. MovieBox remains a source for
-  // Movies/Series, while Anime and Torrents can still surface inside content.
-  // They no longer consume top-level remote navigation slots.
+  // v3.17.62: six permanent destinations + Marathi tab for elder users.
+  // MovieBox remains a source for Movies/Series, while Anime and Torrents can
+  // still surface inside content. They no longer consume top-level remote nav slots.
   const tabs = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'live', label: 'Live TV', icon: Radio },
+    { id: 'marathi', label: 'मराठी', icon: Globe },
     { id: 'movies', label: 'Movies', icon: Film },
     { id: 'series', label: 'Series', icon: Tv },
     { id: 'search', label: 'Search', icon: Search },
@@ -37,10 +38,7 @@ export function GoogleTVHeader({ activeTab, onSelectTab }) {
         >
           AJO
         </button>
-        <div className="tv-logo-title" aria-hidden="true">
-          <strong>AJO TV</strong>
-          <span>Cinema & Live</span>
-        </div>
+
       </div>
 
       <nav className="tv-nav-pills" aria-label="Browse">
