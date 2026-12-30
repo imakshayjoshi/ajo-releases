@@ -40,6 +40,25 @@ const EMBED_HOST_PATTERNS = [
   /webtor\.io/i,
   /vidfast\.vc/i,
   /vidbinge\.dev/i,
+  // v3.17.61: FMHY drop-in mirrors added Dec 30 2026
+  /mapple\.fun/i,
+  /flixheaven\.com/i,
+  /thugtv\.cc/i,
+  /dulo\.foo/i,
+  /kdesa\.stream/i,
+  /aether\.st/i,
+  /cinelite\.st/i,
+  /vivarium\.st/i,
+  /catflix\.mov/i,
+  /spacedom\.live/i,
+  /basementx\.pro/i,
+  /cinefork\.net/i,
+  /sweetfox\.st/i,
+  /atlantic\.st/i,
+  /cinebros\.net/i,
+  /kinora\.lol/i,
+  /cineruv\.website/i,
+  /tung\.download/i,
 ];
 
 // v3.12.22: expanded dead host list based on live testing Sep 2026

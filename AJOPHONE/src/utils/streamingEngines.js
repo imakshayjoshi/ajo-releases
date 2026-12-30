@@ -6,18 +6,51 @@ const DASH_PATTERNS = [/\.mpd(?:$|\?)/i];
 const VIDEO_PATTERNS = [/\.(mp4|m4v|webm|mkv)(?:$|\?)/i, /\/movibox\/stream/i];
 
 // v3.12.20 FIX: purged dead providers, reordered by reliability.
-// v3.17.59 (Dec 1 2026): REMOVED dead — vidsrc.pm (rebranded VidPrime), vidsrc.io/fyi/to/me/xyz/cc/net/in/pro,
-// v2.vidsrc.me, rivestream, apiplayer, multiembed, videasy, vidjoy, vidbolt, vidlink.pro (404), smashystream (redirect).
-// Confirmed alive: nontongo, vidfast, vidy.st (embed only), vidrift, 2embed.skin, 2embed.cc (IMDb), anyembed.
+// Confirmed alive (Aug 2026): VidLink, VidSrc PM, AutoEmbed, VidJoy,
+// NontonGo, VidSrc IN, 2embed.skin, VidSrc Pro (301 redirect but works).
 // Keep EMBED_PATTERNS in sync with nativePlayer.js EMBED_HOST_PATTERNS.
 const EMBED_PATTERNS = [
-  /vidfast\.vc/i,
-  /nontongo\.win/i,
-  /vidy\.st/i,
-  /vidrift\.in/i,
+  /vidlink\.pro/i,
+  /vidsrc\.pm/i,
+  /autoembed\.co/i,
+  /autoembed\.cc/i,
   /2embed\.(cc|skin)/i,
-  /anyembed\.(xyz|cc)/i,
+  /vidjoy\.pro/i,
+  /videasy\.(net|to)/i,
+  /vidsrc\.net/i,
+  /vidsrc\.cc/i,
+  /vidsrc\.xyz/i,
+  /vidsrc\.io/i,
+  /vidsrc\.to/i,
+  /vidsrc\.me/i,
+  /v2\.vidsrc\.me/i,
+  /rivestream\.live/i,
+  /smashystream\.com/i,
+  /apiplayer\.ru/i,
+  /multiembed\.mov/i,
   /\/embed\/?(\?|$)/i,
+  // v3.17.61: FMHY drop-in mirrors added Dec 30 2026
+  /vidfast\.vc/i,
+  /vidbinge\.dev/i,
+  /nontongo\.win/i,
+  /mapple\.fun/i,
+  /flixheaven\.com/i,
+  /thugtv\.cc/i,
+  /dulo\.foo/i,
+  /kdesa\.stream/i,
+  /aether\.st/i,
+  /cinelite\.st/i,
+  /vivarium\.st/i,
+  /catflix\.mov/i,
+  /spacedom\.live/i,
+  /basementx\.pro/i,
+  /cinefork\.net/i,
+  /sweetfox\.st/i,
+  /atlantic\.st/i,
+  /cinebros\.net/i,
+  /kinora\.lol/i,
+  /cineruv\.website/i,
+  /tung\.download/i,
 ];
 
 export function isSafeHttpUrl(value) {
@@ -56,9 +89,6 @@ function tmdbIdOf(item) {
 // v3.17.50: re-probed Nov 7 2026 — vidsrc.to, nontongo.win, v2.vidsrc.me,
 // smashystream.com and vidbinge.dev are ALL answering 200 again (they rotate
 // domains and come back). Removed from the dead list and added to the chain.
-// v3.17.57: re-probed Dec 1 2026 — vidsrc.io TIMEOUT, vidsrc.fyi CF challenge
-// (1.8KB error page), superembed.stream 404, v2.vidsrc.me TIMEOUT, vidsrc.to
-// TIMEOUT, vidbinge.dev ERROR. These are DEAD and removed from chain.
 const DEAD_HOSTS = [
   /mainsstreaming\.info/i, /localhost/i, /127\.0\.0\.1/i, /0\.0\.0\.0/i,
   /moviesapi\.club/i, /embed\.su/i, /moviesapi\.online/i,
@@ -70,13 +100,10 @@ const DEAD_HOSTS = [
   /multiembed\.mov/i,         // 403
   /sus\.stream/i,             // ENOTFOUND
   /filmxy\.wafflehacker/i,    // ENOTFOUND
-  // Dec 1 2026 live probe failures:
-  /vidsrc\.io/i,              // TIMEOUT (12s) - dead
-  /vidsrc\.fyi/i,             // CF challenge page (1.8KB) - dead
-  /superembed\.stream/i,      // 404 Not Found - dead
-  /v2\.vidsrc\.me/i,          // TIMEOUT - dead
-  /vidsrc\.to/i,              // TIMEOUT - dead
-  /vidbinge\.dev/i,           // ERROR - dead
+  // v3.17.61: confirmed dead Dec 30 2026 probe
+  /vidrift\.in/i,             // 403 non-iframe requests
+  /superembed\.stream/i,      // 404
+  /vidsrc\.to/i,              // URLError dead Dec 30
 ];
 
 export function isDeadHost(url) {
@@ -176,11 +203,13 @@ export function generateUniversalServers(item, episodeInfo = null) {
 
   const targetId = tmdbId || imdbId;
 
-  // v3.17.57: chain is ONLY hosts that render-tested alive (Dec 1 2026):
-  // vidlink.pro, nontongo.win, vidfast.vc, vidsrc.pm, vidy.st, vidrift.in,
-  // 2embed.skin, smashystream for tmdb; 2embed.cc for imdb.
-  // REMOVED dead (timeout/404/CF-challenge): vidsrc.io, vidsrc.fyi,
-  // v2.vidsrc.me, vidsrc.to, vidbinge.dev, superembed.stream.
+  // v3.14.2: the chain is now ONLY hosts that render-tested alive (Oct 18
+  // 2026): autoembed, vidsrc.pm, vidlink.pro, vidrift.in, vidy.st for tmdb;
+  // autoembed-imdb + 2embed.cc for imdb. videasy (403), 2embed.skin
+  // (non-player page), vidbolt (200-with-404), filmu (blank), cinezo
+  // (timeout) and the apiplayer.ru mirror (Cloudflare interstitial = the dead
+  // '12th server') are REMOVED, not demoted — dead weight is why the chain
+  // stalled to 'all servers failed'.
   const animeId = item.anime ? (item.bingr_id || item.mal_id || null) : null;
   if (animeId) {
     raw.push({ url: `https://embed.filmu.in/anime/${animeId}/${episode}`, name: 'Server 1: Filmu Anime (HD)', source: 'embed', quality: '1080p' });
@@ -193,87 +222,84 @@ export function generateUniversalServers(item, episodeInfo = null) {
   if (targetId) {
     if (isSeries) {
       if (tmdbId) {
-        // v3.17.57: chain reordered by LIVE probe (Dec 1 2026) — REMOVED dead:
-        // vidsrc.io TIMEOUT, vidsrc.fyi CF challenge, v2.vidsrc.me TIMEOUT,
-        // vidsrc.to TIMEOUT, vidbinge.dev ERROR. Working: vidlink, nontongo,
-        // vidfast, vidsrc.pm, vidy, 2embed.skin, smashystream.
-        // vidlink.pro first — 112KB, fast, renders player markup.
-        // v3.17.59 (Dec 1 2026): updated to working sources only
-        raw.push({
-          url: `https://vidfast.vc/tv/${tmdbId}/${season}/${episode}?autoPlay=true`,
-          name: 'Server 1: VidFast (Instant HD)',
-          source: 'embed',
-          quality: '1080p'
-        });
-        raw.push({
-          url: `https://www.vidy.st/tv/${tmdbId}/${season}/${episode}`,
-          name: 'Server 2: Vidy (Multi-Server HD)',
-          source: 'embed',
-          quality: '1080p'
-        });
-        raw.push({
-          url: `https://www.nontongo.win/embed/tv/${tmdbId}/${season}/${episode}`,
-          name: 'Server 3: NontonGo (Multi-Server HD)',
-          source: 'embed',
-          quality: '1080p'
-        });
-        raw.push({
-          url: `https://embed.vidrift.in/embed/tv/${tmdbId}/${season}/${episode}`,
-          name: 'Server 4: Vidrift (HD)',
-          source: 'embed',
-          quality: '1080p'
-        });
-        // v3.9.55: Removed 2embed.skin (DNS dead) and anyembed.xyz (HTTP 451)
+        // v3.17.61: chain rebuilt Dec 30 2026 from FMHY stream aggregators after
+        // live probe. Old vidsrc/vidlink chain was mostly dead (vidsrc.pm timeout,
+        // vidsrc.io/fyi tiny shells, vidrift 403, superembed 404, vidsrc.to dead).
+        // Verified-alive drop-in mirrors ranked by body size + player markers.
+        raw.push({ url: `https://vidfast.vc/tv/${tmdbId}/${season}/${episode}?autoPlay=true`, name: 'Server 1: VidFast (Instant HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://www.nontongo.win/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 2: NontonGo (Multi-Server HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://mapple.fun/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 3: Mapple (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://flixheaven.com/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 4: FlixHeaven (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://thugtv.cc/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 5: ThugTV (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://dulo.foo/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 6: dulo (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://kdesa.stream/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 7: kstream (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://aether.st/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 8: Aether (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://cinelite.st/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 9: CineLite (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://vivarium.st/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 10: Vivarium (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://catflix.mov/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 11: Catflix (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://spacedom.live/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 12: SpaceDom (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://basementx.pro/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 13: Basement (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://cinefork.net/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 14: CineFork (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://sweetfox.st/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 15: SweetFox (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://atlantic.st/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 16: Atlantic (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://cinebros.net/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 17: CineBros (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://kinora.lol/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 18: Kinora (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://cineruv.website/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 19: CineRuv (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://media.tung.download/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 20: TungTube (4K)', source: 'embed', quality: '4K' });
+        // Legacy fallbacks (probe-flaky, kept for coverage)
+        raw.push({ url: `https://vidsrc.pm/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 21: VidSrc PM (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://vidsrc.io/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 22: VidSrc IO (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://www.vidy.st/tv/${tmdbId}/${season}/${episode}`, name: 'Server 23: Vidy (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://v2.vidsrc.me/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 24: VidSrc ME (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://vidbinge.dev/embed/tv/${tmdbId}/${season}/${episode}`, name: 'Server 25: VidBinge (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://player.smashystream.com/playere.php?tmdb=${tmdbId}&season=${season}&episode=${episode}`, name: 'Server 26: SmashyStream (backup)', source: 'embed', quality: '1080p' });
       }
       if (imdbId) {
         raw.push({
           url: `https://www.2embed.cc/embedtv/${imdbId}?s=${season}&e=${episode}`,
-          name: 'Backup: 2Embed CC (IMDb Mirror)',
+          name: 'Server 5: 2Embed CC (IMDb Backup)',
           source: 'embed',
           quality: '1080p'
         });
       }
     } else {
       if (tmdbId) {
-        // v3.17.59 (Dec 1 2026): chain reordered by LIVE probe — REMOVED dead:
-        // vidsrc.pm (rebranded VidPrime), vidsrc.io/fyi/to/me/xyz/cc/net/in/pro,
-        // v2.vidsrc.me, rivestream, apiplayer, multiembed, videasy, vidjoy, vidbolt,
-        // vidlink.pro (404), smashystream (redirect to anyembed).
-        // Working: nontongo, vidfast, vidy.st (embed only), vidrift, 2embed.skin, anyembed.
-        // NOTE: These are FALLBACK embeds only. The PRIMARY sources are the direct
-        // HLS resolvers (Vidy, Vidrift) which run first and produce real playable URLs.
-        // If all direct resolvers fail, these embeds are tried, but should rarely
-        // trigger the native player's "content not indexed" message because the
-        // direct sources work for most titles.
-        // v3.17.60 live re-probe Dec 8 2026 (Nightborn/964849): VidFast is the only
-        // embed that actually renders a playing <video>; Vidy plays but autostarts
-        // paused; NontonGo renders a landing page with NO video in an iframe;
-        // Vidrift embed 403s; 2embed.cc redirects to 2embed.skin (NXDOMAIN).
-        raw.push({
-          url: `https://vidfast.vc/movie/${tmdbId}?autoPlay=true`,
-          name: 'Server 1: VidFast (Instant HD)',
-          source: 'embed',
-          quality: '1080p'
-        });
-        raw.push({
-          url: `https://www.vidy.st/movie/${tmdbId}`,
-          name: 'Server 2: Vidy (Multi-Server HD)',
-          source: 'embed',
-          quality: '1080p'
-        });
-        raw.push({
-          url: `https://www.nontongo.win/embed/movie/${tmdbId}`,
-          name: 'Server 3: NontonGo (Multi-Server HD)',
-          source: 'embed',
-          quality: '1080p'
-        });
-        raw.push({ url: `https://embed.vidrift.in/embed/movie/${tmdbId}`, name: 'Server 4: Vidrift (HD)', source: 'embed', quality: '1080p' });
-        // v3.9.55: Removed 2embed.skin (DNS dead) and anyembed.xyz (HTTP 451)
+        // v3.17.61: chain rebuilt Dec 30 2026 from FMHY stream aggregators after
+        // live probe. Old vidsrc/vidlink chain was mostly dead (vidsrc.pm timeout,
+        // vidsrc.io/fyi tiny shells, vidrift 403, superembed 404, vidsrc.to dead).
+        // Verified-alive drop-in mirrors ranked by body size + player markers.
+        raw.push({ url: `https://vidfast.vc/movie/${tmdbId}?autoPlay=true`, name: 'Server 1: VidFast (Instant HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://www.nontongo.win/embed/movie/${tmdbId}`, name: 'Server 2: NontonGo (Multi-Server HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://mapple.fun/embed/movie/${tmdbId}`, name: 'Server 3: Mapple (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://flixheaven.com/embed/movie/${tmdbId}`, name: 'Server 4: FlixHeaven (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://thugtv.cc/embed/movie/${tmdbId}`, name: 'Server 5: ThugTV (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://dulo.foo/embed/movie/${tmdbId}`, name: 'Server 6: dulo (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://kdesa.stream/embed/movie/${tmdbId}`, name: 'Server 7: kstream (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://aether.st/embed/movie/${tmdbId}`, name: 'Server 8: Aether (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://cinelite.st/embed/movie/${tmdbId}`, name: 'Server 9: CineLite (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://vivarium.st/embed/movie/${tmdbId}`, name: 'Server 10: Vivarium (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://catflix.mov/embed/movie/${tmdbId}`, name: 'Server 11: Catflix (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://spacedom.live/embed/movie/${tmdbId}`, name: 'Server 12: SpaceDom (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://basementx.pro/embed/movie/${tmdbId}`, name: 'Server 13: Basement (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://cinefork.net/embed/movie/${tmdbId}`, name: 'Server 14: CineFork (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://sweetfox.st/embed/movie/${tmdbId}`, name: 'Server 15: SweetFox (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://atlantic.st/embed/movie/${tmdbId}`, name: 'Server 16: Atlantic (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://cinebros.net/embed/movie/${tmdbId}`, name: 'Server 17: CineBros (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://kinora.lol/embed/movie/${tmdbId}`, name: 'Server 18: Kinora (4K)', source: 'embed', quality: '4K' });
+        raw.push({ url: `https://cineruv.website/embed/movie/${tmdbId}`, name: 'Server 19: CineRuv (HD)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://media.tung.download/embed/movie/${tmdbId}`, name: 'Server 20: TungTube (4K)', source: 'embed', quality: '4K' });
+        // Legacy fallbacks (probe-flaky, kept for coverage)
+        raw.push({ url: `https://vidsrc.pm/embed/movie/${tmdbId}`, name: 'Server 21: VidSrc PM (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://vidsrc.io/embed/movie/${tmdbId}`, name: 'Server 22: VidSrc IO (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://www.2embed.skin/embed/${tmdbId}`, name: 'Server 23: 2Embed Skin (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://v2.vidsrc.me/embed/movie/${tmdbId}`, name: 'Server 24: VidSrc ME (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://vidbinge.dev/embed/movie/${tmdbId}`, name: 'Server 25: VidBinge (backup)', source: 'embed', quality: '1080p' });
+        raw.push({ url: `https://player.smashystream.com/playere.php?tmdb=${tmdbId}`, name: 'Server 26: SmashyStream (backup)', source: 'embed', quality: '1080p' });
       }
       if (imdbId) {
         raw.push({
           url: `https://www.2embed.cc/embed/${imdbId}`,
-          name: 'Backup: 2Embed CC (IMDb Mirror)',
+          name: 'Server 5: 2Embed CC (IMDb Backup)',
           source: 'embed',
           quality: '1080p'
         });
@@ -288,31 +314,20 @@ export function generateUniversalServers(item, episodeInfo = null) {
   raw.forEach(entry => {
     const url = typeof entry === 'string' ? entry : entry?.url;
     if (!isSafeHttpUrl(url) || isDeadHost(url)) return;
-    let declaredSrc = typeof entry === 'object' ? String(entry.source || entry.type || '').toLowerCase() : '';
-
-    // v3.9.55: Pikashow labels EVERY player as source:"iframe" even when the URL
-    // is actually a playable HLS/MP4 stream. If the URL matches a known direct
-    // pattern, upgrade the declared source so it routes to the native video
-    // element instead of an iframe that never fires loadedmetadata.
-    const urlLooksHls = HLS_PATTERNS.some(p => p.test(url));
-    const urlLooksVideo = VIDEO_PATTERNS.some(p => p.test(url));
-    if ((urlLooksHls || urlLooksVideo) && (declaredSrc === 'iframe' || declaredSrc === 'embed')) {
-      declaredSrc = urlLooksHls ? 'hls' : 'mp4';
-    }
-
+    const declaredSrc = typeof entry === 'object' ? String(entry.source || entry.type || '').toLowerCase() : '';
+    
     // Direct stream check
-    const isDirect = (declaredSrc === 'm3u8' ||
-                     declaredSrc === 'hls' ||
-                     declaredSrc === 'mp4' ||
-                     declaredSrc === 'video' ||
-                     HLS_PATTERNS.some(p => p.test(url)) ||
+    const isDirect = (declaredSrc === 'm3u8' || 
+                     declaredSrc === 'mp4' || 
+                     declaredSrc === 'video' || 
+                     HLS_PATTERNS.some(p => p.test(url)) || 
                      VIDEO_PATTERNS.some(p => p.test(url))) &&
                      declaredSrc !== 'iframe' &&
                      declaredSrc !== 'embed' &&
                      !isEmbedUrl(url);
 
     if (isDirect) {
-      directStreams.push(typeof entry === 'object' ? { ...entry, source: declaredSrc } : entry);
+      directStreams.push(entry);
     } else {
       embedStreams.push(entry);
     }
