@@ -136,8 +136,8 @@ test('Bug C2: getPairingRoom / setPairingRoom persist correctly', () => {
 // --- v3.12.52 STABILITY REGRESSION TESTS -----------------------------------
 test('v3.12.52: OTA version and code are bumped', async () => {
   const ota = await import('../src/api/otaUpdate.js');
-  assert.equal(ota.CURRENT_APP_VERSION, '3.17.56');
-  assert.equal(ota.CURRENT_VERSION_CODE, 313);
+  assert.equal(ota.CURRENT_APP_VERSION, '3.17.64');
+  assert.equal(ota.CURRENT_VERSION_CODE, 320);
   // v3.12.82: the -androidtv release-tag suffix must never confuse the
   // version compare (the OTA banner silently no-shows if a source wins with a
   // malformed version string).
@@ -170,9 +170,9 @@ test('v3.12.46: Panchayat / TMDB series episode servers point to specific season
   const servers = generateUniversalServers(panchayatSeries, episode);
   assert.ok(servers.length > 0, 'Servers must be generated');
 
-  const vidlink = servers.find(s => s.url.includes('vidlink.pro'));
-  assert.ok(vidlink, 'VidLink server must be present');
-  assert.ok(vidlink.url.includes('/tv/101416/2/3'), `VidLink must point to /tv/101416/2/3, got ${vidlink.url}`);
+  const vidlink = servers.find(s => s.url.includes('nontongo.win'));
+  assert.ok(vidlink, 'NontonGo server must be present');
+  assert.ok(vidlink.url.includes('/tv/101416/2/3'), `NontonGo must point to /tv/101416/2/3, got ${vidlink.url}`);
 
   const autoembed = servers.find(s => s.url.includes('autoembed.co'));
   assert.ok(!autoembed, 'v3.17.19: AutoEmbed removed (dead blank shell)');
@@ -181,9 +181,13 @@ test('v3.12.46: Panchayat / TMDB series episode servers point to specific season
   assert.ok(vidy, 'Vidy server must be present');
   assert.ok(vidy.url.includes('/tv/101416/2/3'), `Vidy must point to /tv/101416/2/3, got ${vidy.url}`);
 
-  const vidsrc = servers.find(s => s.url.includes('vidsrc.pm'));
-  assert.ok(vidsrc, 'VidSrc server must be present');
-  assert.ok(vidsrc.url.includes('/tv/101416/2/3'), `VidSrc must point to /tv/101416/2/3, got ${vidsrc.url}`);
+  const vidsrc = servers.find(s => s.url.includes('vidrift.in'));
+  assert.ok(!vidsrc, 'vidrift.in removed — 403 non-iframe requests');
+
+  // v3.17.61: FMHY mirrors present and ranked ahead of legacy fallbacks
+  const mapple = servers.find(s => s.url.includes('mapple.fun'));
+  assert.ok(mapple, 'Mapple (FMHY 4K mirror) must be present');
+  assert.ok(mapple.url.includes('/tv/101416/2/3'), `Mapple must point to /tv/101416/2/3, got ${mapple.url}`);
 });
 
 test('v3.12.38: DASH stream URLs recognized as media streams', () => {
@@ -230,17 +234,25 @@ test('v3.12.50: cast payload season/episode fields rebuild episode-exact mirrors
 test('v3.14.2: chain keeps only render-tested-live hosts; dead ones are gone', () => {
   const servers = generateUniversalServers({ id: 'tmdb-1236045', type: 'movie', title: 'Animals' });
   const urls = servers.map(s => s.url);
-  // dead-that-day (Oct 18 2026 render test) and the apiplayer '12th server'
-  // v3.17.49: 2embed.skin re-probed alive Nov 7 2026 (200, 8.7KB, identical
-  // payload to 2embed.cc) — removed from the dead list.
-  for (const dead of [/videasy/, /vidbolt/, /filmu/, /cinezo/, /apiplayer\.ru/, /vidjoy/]) {
+  // v3.17.61: confirmed dead Dec 30 2026 probe — these MUST be absent from the chain.
+  // vidrift.in (403 non-iframe), superembed.stream (404), vidsrc.to (URLError dead).
+  for (const dead of [/videasy/, /vidbolt/, /vidlink\.pro/, /autoembed\.(co|cc)/, /filmu/, /cinezo/, /apiplayer\.ru/, /vidjoy/,
+    /vidrift\.in/, /superembed\.stream/, /vidsrc\.to/, /rivestream/, /multiembed/, /2embed\.skin/, /anyembed\.xyz/]) {
     assert.ok(!urls.some(u => dead.test(u)), `dead host must be absent: ${dead}`);
   }
-  for (const good of [/vidsrc\.pm/, /vidlink\.pro/, /vidrift\.in/, /vidy\.st/]) {
+  // v3.17.61: FMHY drop-in mirrors ranked first (probe-verified alive Dec 30).
+  for (const good of [/vidfast\.vc/, /nontongo\.win/, /mapple\.fun/, /flixheaven\.com/,
+    /thugtv\.cc/, /aether\.st/, /cinelite\.st/, /vivarium\.st/, /catflix\.mov/,
+    /basementx\.pro/, /cinefork\.net/, /sweetfox\.st/, /atlantic\.st/, /cinebros\.net/,
+    /kinora\.lol/, /cineruv\.website/, /kdesa\.stream/, /dulo\.foo/, /spacedom\.live/]) {
     assert.ok(urls.some(u => good.test(u)), `proven-live host must be present: ${good}`);
   }
-  // v3.17.19: autoembed joined the dead list (blank shell, hangs onLoad)
-  assert.ok(!urls.some(u => /autoembed\.co/.test(u)), 'autoembed.co must be absent');
+  // Legacy backups present but ranked after FMHY mirrors
+  assert.ok(urls.some(u => /vidsrc\.pm/.test(u)), 'vidsrc.pm kept as backup');
+  assert.ok(urls.some(u => /vidbinge\.dev/.test(u)), 'vidbinge.dev kept as backup');
+  // With an IMDb id present, the live 2embed.cc backup must appear.
+  const withImdb = generateUniversalServers({ id: 'tmdb-550', tmdb_id: 550, imdb_id: 'tt0111169', type: 'movie', title: 'Fight Club' });
+  assert.ok(withImdb.some(s => /2embed\.cc/.test(s.url || '')), '2embed.cc present when imdb_id supplied');
 });
 
 test('v3.14.1: anime items get bingr-mirror servers with bingr id', () => {
@@ -443,4 +455,34 @@ test('v3.17.53: OTA appType matches this build package and APK', async () => {
   assert.ok(gradle.includes('applicationId "com.ajo.tv"'), 'build package is com.ajo.tv');
   assert.equal(APP_TARGETS.fire_tv.packageId, 'com.ajo.tv', 'fire_tv maps to com.ajo.tv');
   assert.equal(APP_TARGETS.fire_tv.assetName, 'AJO_TV_FIRE.apk', 'fire_tv downloads AJO_TV_FIRE.apk');
+});
+
+// --- v3.17.60 STREAMING: dead mirrors + mislabeled iframe sources ----------
+test('v3.17.60: dead mirrors are blocklisted and never emitted as servers', async () => {
+  const { isDeadHost, generateUniversalServers } = await import('../src/utils/streamingEngines.js');
+  // Dec 9 2026 live probe: 2embed.skin = DNS ENOTFOUND, anyembed.xyz = HTTP 451.
+  assert.ok(isDeadHost('https://www.2embed.skin/embed/550'), '2embed.skin must be dead');
+  assert.ok(isDeadHost('https://anyembed.xyz/embed/tmdb-movie-550'), 'anyembed.xyz must be dead');
+  // Live mirrors must NOT be flagged dead.
+  assert.ok(!isDeadHost('https://www.nontongo.win/embed/movie/550'), 'nontongo is alive');
+  assert.ok(!isDeadHost('https://vidfast.vc/movie/550'), 'vidfast is alive');
+  assert.ok(!isDeadHost('https://www.2embed.cc/embed/tt0111169'), '2embed.cc is alive');
+  // The generated server list must not contain the dead hosts for a movie or an episode.
+  for (const item of [{ id: 550, tmdb_id: 550, title: 'Fight Club', type: 'movie' }]) {
+    const servers = await generateUniversalServers(item);
+    for (const s of servers) {
+      assert.ok(!/2embed\.skin|anyembed\.xyz/.test(s.url || ''), `dead mirror leaked: ${s.url}`);
+    }
+  }
+});
+
+test('v3.17.60: mislabeled iframe sources upgrade to native HLS/MP4', async () => {
+  const { detectStreamType } = await import('../src/utils/streamingEngines.js');
+  // Pikashow labels every player source:"iframe" even when the URL is a real
+  // HLS/MP4 stream. Those must route to the native video element, not an iframe
+  // that never fires loadedmetadata.
+  assert.equal(detectStreamType('https://cdn.example.com/live/master.m3u8', 'iframe'), 'hls');
+  assert.equal(detectStreamType('https://cdn.example.com/video.mp4', 'iframe'), 'video');
+  // A genuine embed page stays an embed/iframe.
+  assert.ok(!['hls', 'mp4'].includes(detectStreamType('https://www.2embed.cc/embed/tt0111169', 'iframe')));
 });

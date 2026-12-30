@@ -100,6 +100,9 @@ const DEAD_HOSTS = [
   /multiembed\.mov/i,         // 403
   /sus\.stream/i,             // ENOTFOUND
   /filmxy\.wafflehacker/i,    // ENOTFOUND
+  // v3.17.60: DNS-dead embed mirrors (Dec 9 2026 probe)
+  /2embed\.skin/i,            // DNS ENOTFOUND
+  /anyembed\.(xyz|cc)/i,      // HTTP 451 / DNS dead
   // v3.17.61: confirmed dead Dec 30 2026 probe
   /vidrift\.in/i,             // 403 non-iframe requests
   /superembed\.stream/i,      // 404

@@ -136,8 +136,8 @@ test('Bug C2: getPairingRoom / setPairingRoom persist correctly', () => {
 // --- v3.12.52 STABILITY REGRESSION TESTS -----------------------------------
 test('v3.12.52: OTA version and code are bumped', async () => {
   const ota = await import('../src/api/otaUpdate.js');
-  assert.equal(ota.CURRENT_APP_VERSION, '3.17.57');
-  assert.equal(ota.CURRENT_VERSION_CODE, 314);
+  assert.equal(ota.CURRENT_APP_VERSION, '3.17.64');
+  assert.equal(ota.CURRENT_VERSION_CODE, 320);
   // v3.12.82: the -androidtv release-tag suffix must never confuse the
   // version compare (the OTA banner silently no-shows if a source wins with a
   // malformed version string).
@@ -170,9 +170,9 @@ test('v3.12.46: Panchayat / TMDB series episode servers point to specific season
   const servers = generateUniversalServers(panchayatSeries, episode);
   assert.ok(servers.length > 0, 'Servers must be generated');
 
-  const vidlink = servers.find(s => s.url.includes('vidlink.pro'));
-  assert.ok(vidlink, 'VidLink server must be present');
-  assert.ok(vidlink.url.includes('/tv/101416/2/3'), `VidLink must point to /tv/101416/2/3, got ${vidlink.url}`);
+  const vidlink = servers.find(s => s.url.includes('nontongo.win'));
+  assert.ok(vidlink, 'NontonGo server must be present');
+  assert.ok(vidlink.url.includes('/tv/101416/2/3'), `NontonGo must point to /tv/101416/2/3, got ${vidlink.url}`);
 
   const autoembed = servers.find(s => s.url.includes('autoembed.co'));
   assert.ok(!autoembed, 'v3.17.19: AutoEmbed removed (dead blank shell)');
@@ -181,9 +181,15 @@ test('v3.12.46: Panchayat / TMDB series episode servers point to specific season
   assert.ok(vidy, 'Vidy server must be present');
   assert.ok(vidy.url.includes('/tv/101416/2/3'), `Vidy must point to /tv/101416/2/3, got ${vidy.url}`);
 
-  const vidsrc = servers.find(s => s.url.includes('vidsrc.pm'));
-  assert.ok(vidsrc, 'VidSrc server must be present');
-  assert.ok(vidsrc.url.includes('/tv/101416/2/3'), `VidSrc must point to /tv/101416/2/3, got ${vidsrc.url}`);
+  // v3.17.61: vidrift.in removed (403 to non-iframe requests Dec 30 2026).
+  // The chain now ranks FMHY drop-in mirrors first; vidrift is dead weight.
+  const vidrift = servers.find(s => s.url.includes('vidrift.in'));
+  assert.ok(!vidrift, 'vidrift.in removed — 403 non-iframe requests');
+
+  // v3.17.61: FMHY mirrors present and ranked ahead of legacy fallbacks
+  const mapple = servers.find(s => s.url.includes('mapple.fun'));
+  assert.ok(mapple, 'Mapple (FMHY 4K mirror) must be present');
+  assert.ok(mapple.url.includes('/tv/101416/2/3'), `Mapple must point to /tv/101416/2/3, got ${mapple.url}`);
 });
 
 test('v3.12.38: DASH stream URLs recognized as media streams', () => {
@@ -228,19 +234,29 @@ test('v3.12.50: cast payload season/episode fields rebuild episode-exact mirrors
 });
 
 test('v3.14.2: chain keeps only render-tested-live hosts; dead ones are gone', () => {
-  const servers = generateUniversalServers({ id: 'tmdb-1236045', type: 'movie', title: 'Animals' });
+  // v3.9.55: 2embed.cc is IMDb-only, so the test item must carry an imdb_id for
+  // the mirror to appear.
+  const servers = generateUniversalServers({ id: 'tmdb-1236045', tmdb_id: 1236045, imdb_id: 'tt1236045', type: 'movie', title: 'Animals' });
   const urls = servers.map(s => s.url);
-  // dead-that-day (Oct 18 2026 render test) and the apiplayer '12th server'
-  // v3.17.49: 2embed.skin re-probed alive Nov 7 2026 (200, 8.7KB, identical
-  // payload to 2embed.cc) — removed from the dead list.
-  for (const dead of [/videasy/, /vidbolt/, /filmu/, /cinezo/, /apiplayer\.ru/, /vidjoy/]) {
+  // v3.17.61: confirmed dead Dec 30 2026 probe — these MUST be absent from the chain.
+  // vidrift.in (403 non-iframe), superembed.stream (404), vidsrc.to (URLError dead).
+  for (const dead of [/videasy/, /vidbolt/, /filmu/, /cinezo/, /apiplayer\.ru/, /vidjoy/,
+    /vidrift\.in/, /superembed\.stream/, /vidsrc\.to/,
+    /autoembed\.(co|cc)/, /multiembed/, /rivestream/, /vidsrc\.cc/, /vidsrc\.xyz/]) {
     assert.ok(!urls.some(u => dead.test(u)), `dead host must be absent: ${dead}`);
   }
-  for (const good of [/vidsrc\.pm/, /vidlink\.pro/, /vidrift\.in/, /vidy\.st/]) {
+  // v3.17.61: FMHY drop-in mirrors ranked first (probe-verified alive Dec 30).
+  // Legacy vidsrc.pm/vidbinge kept as backup servers (probe-flaky) — present but ranked last.
+  for (const good of [/vidfast\.vc/, /nontongo\.win/, /mapple\.fun/, /flixheaven\.com/,
+    /thugtv\.cc/, /aether\.st/, /cinelite\.st/, /vivarium\.st/, /catflix\.mov/,
+    /basementx\.pro/, /cinefork\.net/, /sweetfox\.st/, /atlantic\.st/, /cinebros\.net/,
+    /kinora\.lol/, /cineruv\.website/, /kdesa\.stream/, /dulo\.foo/, /spacedom\.live/,
+    /2embed\.cc/]) {
     assert.ok(urls.some(u => good.test(u)), `proven-live host must be present: ${good}`);
   }
-  // v3.17.19: autoembed joined the dead list (blank shell, hangs onLoad)
-  assert.ok(!urls.some(u => /autoembed\.co/.test(u)), 'autoembed.co must be absent');
+  // Legacy backups present but ranked after FMHY mirrors
+  assert.ok(urls.some(u => /vidsrc\.pm/.test(u)), 'vidsrc.pm kept as backup');
+  assert.ok(urls.some(u => /vidbinge\.dev/.test(u)), 'vidbinge.dev kept as backup');
 });
 
 test('v3.14.1: anime items get bingr-mirror servers with bingr id', () => {

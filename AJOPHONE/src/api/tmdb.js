@@ -196,6 +196,37 @@ export async function getTmdbIndianMovies(page = 1) {
   return items;
 }
 
+export async function getTmdbByLanguage(langCode, kind = 'movie', page = 1) {
+  const key = `lang_${langCode}_${kind}_${page}`;
+  let cached = cacheGet(key);
+  if (cached) return cached;
+  const data = await tmdb(`/discover/${kind}`, { with_original_language: langCode, sort_by: 'popularity.desc', page, include_adult: false });
+  const items = (data?.results || []).map(r => normalizeTmdb(r, kind)).filter(Boolean);
+  if (items.length) cacheSet(key, items);
+  return items;
+}
+
+/** Fetch India subscription catalog availability by TMDB/JustWatch provider id. */
+export async function getTmdbByProvider(providerId, kind = 'movie', page = 1) {
+  const key = `provider_${providerId}_${kind}_${page}_IN`;
+  let cached = cacheGet(key);
+  if (cached) return cached;
+  const data = await tmdb(`/discover/${kind}`, { with_watch_providers: String(providerId), watch_region: 'IN', with_watch_monetization_types: 'flatrate|free|ads', sort_by: 'popularity.desc', page, include_adult: false });
+  const items = (data?.results || []).map(r => normalizeTmdb(r, kind)).filter(Boolean);
+  if (items.length) cacheSet(key, items);
+  return items;
+}
+
+export async function getTmdbProviders(kind = 'movie') {
+  const key = `providers_IN_${kind}`;
+  let cached = cacheGet(key);
+  if (cached) return cached;
+  const data = await tmdb(`/watch/providers/${kind}`, { watch_region: 'IN', language: 'en-US' });
+  const providers = Array.isArray(data?.results) ? data.results : [];
+  if (providers.length) cacheSet(key, providers);
+  return providers;
+}
+
 export async function getTmdbTrending(mediaType = 'all', window = 'week') {
   const key = `trend_${mediaType}_${window}`;
   let cached = cacheGet(key);

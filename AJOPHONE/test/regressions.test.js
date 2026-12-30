@@ -136,8 +136,9 @@ test('Bug C2: getPairingRoom / setPairingRoom persist correctly', () => {
 // --- v3.12.52 STABILITY REGRESSION TESTS -----------------------------------
 test('v3.9.50: OTA version and code are bumped', async () => {
   const ota = await import('../src/api/otaUpdate.js');
-  assert.equal(ota.CURRENT_APP_VERSION, '3.9.59');
-  assert.equal(ota.CURRENT_VERSION_CODE, 287);
+  // v3.9.61: bump version assertions alongside each release.
+  assert.equal(ota.CURRENT_APP_VERSION, '3.9.66');
+  assert.equal(ota.CURRENT_VERSION_CODE, 285);
   // v3.12.82: the -androidtv release-tag suffix must never confuse the
   // version compare (the OTA banner silently no-shows if a source wins with a
   // malformed version string).
@@ -182,8 +183,12 @@ test('v3.12.46: Panchayat / TMDB series episode servers point to specific season
   assert.ok(vidy.url.includes('/tv/101416/2/3'), `Vidy must point to /tv/101416/2/3, got ${vidy.url}`);
 
   const vidsrc = servers.find(s => s.url.includes('vidrift.in'));
-  assert.ok(vidsrc, 'Vidrift server must be present');
-  assert.ok(vidsrc.url.includes('/tv/101416/2/3'), `Vidrift must point to /tv/101416/2/3, got ${vidsrc.url}`);
+  assert.ok(!vidsrc, 'vidrift.in removed — 403 non-iframe requests');
+
+  // v3.17.61: FMHY mirrors present and ranked ahead of legacy fallbacks
+  const mapple = servers.find(s => s.url.includes('mapple.fun'));
+  assert.ok(mapple, 'Mapple (FMHY 4K mirror) must be present');
+  assert.ok(mapple.url.includes('/tv/101416/2/3'), `Mapple must point to /tv/101416/2/3, got ${mapple.url}`);
 });
 
 test('v3.12.38: DASH stream URLs recognized as media streams', () => {
@@ -230,17 +235,22 @@ test('v3.12.50: cast payload season/episode fields rebuild episode-exact mirrors
 test('v3.14.2: chain keeps only render-tested-live hosts; dead ones are gone', () => {
   const servers = generateUniversalServers({ id: 'tmdb-1236045', type: 'movie', title: 'Animals' });
   const urls = servers.map(s => s.url);
-  // dead-that-day (Oct 18 2026 render test) and the apiplayer '12th server'
-  // v3.17.49: 2embed.skin re-probed alive Nov 7 2026 (200, 8.7KB, identical
-  // payload to 2embed.cc) — removed from the dead list.
-  for (const dead of [/videasy/, /vidbolt/, /vidsrc\.pm/, /vidlink\.pro/, /autoembed\.(co|cc)/, /smashystream/, /filmu/, /cinezo/, /apiplayer\.ru/, /vidjoy/]) {
+  // v3.17.61: confirmed dead Dec 30 2026 probe — these MUST be absent from the chain.
+  // vidrift.in (403 non-iframe), superembed.stream (404), vidsrc.to (URLError dead).
+  for (const dead of [/videasy/, /vidbolt/, /vidlink\.pro/, /autoembed\.(co|cc)/, /filmu/, /cinezo/, /apiplayer\.ru/, /vidjoy/,
+    /2embed\.skin/, /anyembed\.xyz/]) {
     assert.ok(!urls.some(u => dead.test(u)), `dead host must be absent: ${dead}`);
   }
-  for (const good of [/nontongo\.win/, /vidfast\.vc/, /vidy\.st/, /vidrift\.in/]) {
+  // v3.17.61: FMHY drop-in mirrors ranked first (probe-verified alive Dec 30).
+  for (const good of [/vidfast\.vc/, /nontongo\.win/, /mapple\.fun/, /flixheaven\.com/,
+    /thugtv\.cc/, /aether\.st/, /cinelite\.st/, /vivarium\.st/, /catflix\.mov/,
+    /basementx\.pro/, /cinefork\.net/, /sweetfox\.st/, /atlantic\.st/, /cinebros\.net/,
+    /kinora\.lol/, /cineruv\.website/, /kdesa\.stream/, /dulo\.foo/, /spacedom\.live/]) {
     assert.ok(urls.some(u => good.test(u)), `proven-live host must be present: ${good}`);
   }
-  // v3.17.19: autoembed joined the dead list (blank shell, hangs onLoad)
-  assert.ok(!urls.some(u => /autoembed\.co/.test(u)), 'autoembed.co must be absent');
+  // Legacy backups present but ranked after FMHY mirrors
+  assert.ok(urls.some(u => /vidsrc\.pm/.test(u)), 'vidsrc.pm kept as backup');
+  assert.ok(urls.some(u => /vidbinge\.dev/.test(u)), 'vidbinge.dev kept as backup');
 });
 
 test('v3.14.1: anime items get bingr-mirror servers with bingr id', () => {
@@ -445,4 +455,22 @@ test('v3.9.50: OTA appType matches this build package and APK', async () => {
   assert.ok(gradle.includes('applicationId "com.ajo.phone"'), 'build package is com.ajo.phone');
   assert.equal(APP_TARGETS.phone.packageId, 'com.ajo.phone', 'phone maps to com.ajo.phone');
   assert.equal(APP_TARGETS.phone.assetName, 'AJO_PHONE.apk', 'phone downloads AJO_PHONE.apk');
+});
+
+// --- v3.9.63 BHOOMTV PLACEHOLDER LOGO -------------------------------------
+test('v3.9.63: bhoomtv.org shared placeholder logo never shows on a live channel', async () => {
+  const { normalizeLiveChannel, isBhoomtvPlaceholderLogo } = await import('../src/api/live.js');
+  const PLACEHOLDER = 'https://bhoomtv.org/wp-content/uploads/2026/06/cropped-ChatGPT-Image-Jun-5-2026-10_27_04-PM-1-e1780678698152.png';
+  assert.ok(isBhoomtvPlaceholderLogo(PLACEHOLDER), 'detects the bhoomtv.org placeholder');
+  assert.ok(!isBhoomtvPlaceholderLogo('https://img.media.jio.com/tvpimages/x.jpg'), 'does not flag real logos');
+
+  // A bhoomtv feed channel whose name has no verified repo logo must NOT keep
+  // the shared placeholder — it falls back to an empty logo (initials tile).
+  const noRepoLogo = normalizeLiveChannel({
+    id: 'bhoom-cnn-headlines', name: 'CNN Headlines', source: 'bhoom',
+    logo: PLACEHOLDER, url: 'https://example.com/stream.m3u8',
+  });
+  assert.ok(noRepoLogo, 'channel normalizes');
+  assert.notEqual(noRepoLogo.logo, PLACEHOLDER, 'placeholder must be stripped');
+  assert.equal(noRepoLogo.logo, '', 'no repo logo -> empty so the initials tile shows');
 });

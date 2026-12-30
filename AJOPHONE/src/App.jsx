@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Capacitor } from '@capacitor/core';
 import { MobileHeader } from './components/MobileHeader';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { RegionalBrowseView } from './components/RegionalBrowseView';
 import { MobileHeroBanner } from './components/MobileHeroBanner';
 import { MobileMediaRail } from './components/MobileMediaRail';
 import { MobileMediaGrid, MobileResponsiveGrid } from './components/MobileMediaGrid';
@@ -169,7 +170,7 @@ function App() {
   useEffect(() => subscribeFavorites(setWatchlist), []);
 
   useEffect(() => {
-    if (activeTab === 'epg' && !liveLoaded) loadLiveTV();
+    if ((activeTab === 'epg' || activeTab === 'regional') && !liveLoaded) loadLiveTV();
   }, [activeTab, liveLoaded, loadLiveTV]);
 
   // Dynamic subscriptions must not land after this view has already closed.
@@ -595,6 +596,14 @@ function App() {
             )}
 
             {/* 🇮🇳 MARATHI TAB (v3.9.64: dedicated tab for elder users) */}
+            {activeTab === 'regional' && (
+              <RegionalBrowseView liveItems={liveItems.filter((ch) => {
+                const name = String(ch.title_en || ch.title || ch.name || '').toLowerCase();
+                const lang = String(ch.lang || ch.language || '').toLowerCase();
+                return lang === 'mr' || lang === 'marathi' || /marathi|star pravah|abp majha|tv9 marathi|zee 24 taas|saam tv/.test(name);
+              })} onSelectItem={handleItemClick} />
+            )}
+
             {activeTab === 'marathi' && (
               <MobileResponsiveGrid
                 title="🇮🇳 मराठी — Live Marathi Channels"

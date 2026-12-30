@@ -17,10 +17,12 @@ export function GoogleTVHeader({ activeTab, onSelectTab }) {
   // v3.17.62: six permanent destinations + Marathi tab for elder users.
   // MovieBox remains a source for Movies/Series, while Anime and Torrents can
   // still surface inside content. They no longer consume top-level remote nav slots.
+  // v3.17.64: Regional tab opens a language picker grid — keeps header clean
+  // while giving elder users one-tap access to Hindi/Tamil/Telugu/etc.
   const tabs = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'live', label: 'Live TV', icon: Radio },
-    { id: 'marathi', label: 'मराठी', icon: Globe },
+    { id: 'regional', label: 'Regional', icon: Globe },
     { id: 'movies', label: 'Movies', icon: Film },
     { id: 'series', label: 'Series', icon: Tv },
     { id: 'search', label: 'Search', icon: Search },

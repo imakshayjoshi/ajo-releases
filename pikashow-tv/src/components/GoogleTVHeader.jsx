@@ -21,7 +21,7 @@ export function GoogleTVHeader({ activeTab, onSelectTab }) {
   const tabs = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'live', label: 'Live TV', icon: Radio },
-    { id: 'marathi', label: 'मराठी', icon: Globe },
+    { id: 'regional', label: 'Regional', icon: Globe },
     { id: 'movies', label: 'Movies', icon: Film },
     { id: 'series', label: 'Series', icon: Tv },
     { id: 'search', label: 'Search', icon: Search },

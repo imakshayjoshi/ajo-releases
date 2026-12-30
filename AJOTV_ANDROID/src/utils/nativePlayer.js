@@ -19,27 +19,19 @@
 // skipped for the native player, and the UI showed "Not supported on TV" for
 // every movie whose mirrors used that path shape.
 //
-// v3.9.1: Added vidsrc.xyz and superembed.stream; aligned with updated EMBED_PATTERNS.
-// v3.12.20: synced with streamingEngines.js; added nontongo, multiembed.
+// v3.17.59 (Dec 1 2026): synced with streamingEngines.js — REMOVED dead:
+// vidlink.pro, vidsrc.pm, autoembed, vidjoy, vidsrc.*, rivestream, apiplayer,
+// smashystream, multiembed, videasy, vidbinge.
+// ADDED: vidy.st, vidrift, anyembed.
 const EMBED_HOST_PATTERNS = [
-  /vidlink\.pro/i,
-  /vidsrc\.pm/i,
-  /autoembed\.co/i,
-  /autoembed\.cc/i,
-  /2embed\.(cc|skin)/i,
-  /vidjoy\.pro/i,
-  /vidsrc\.pro/i,
+  /vidfast\.vc/i,
   /nontongo\.win/i,
-  /videasy\.net/i,
-  /vidsrc/i,
-  /rivestream\.live/i,
-  /apiplayer\.ru/i,
-  /smashystream/i,
-  /multiembed\.mov/i,
+  /vidy\.st/i,
+  /vidrift\.in/i,
+  /2embed\.(cc|skin)/i,
+  /anyembed\.(xyz|cc)/i,
   /\/embed(\/|\?|$)/i,
   /webtor\.io/i,
-  /vidfast\.vc/i,
-  /vidbinge\.dev/i,
   // v3.17.61: FMHY drop-in mirrors added Dec 30 2026
   /mapple\.fun/i,
   /flixheaven\.com/i,
@@ -62,6 +54,7 @@ const EMBED_HOST_PATTERNS = [
 ];
 
 // v3.12.22: expanded dead host list based on live testing Sep 2026
+// v3.17.59 (Dec 1 2026): added dead hosts confirmed non-working
 const DEAD_HOST_PATTERNS = [
   /mainsstreaming\.info/i,
   /localhost/i,
@@ -75,10 +68,18 @@ const DEAD_HOST_PATTERNS = [
   /vidsrc\.xyz/i,
   /vidsrc\.in/i,
   /vidsrc\.pro/i,
+  /vidsrc\.pm/i,
   /apiplayer\.ru/i,
   /multiembed\.mov/i,
   /sus\.stream/i,
   /filmxy\.wafflehacker/i,
+  /vidlink\.pro/i,
+  /autoembed\.(co|cc)/i,
+  /vidjoy\.pro/i,
+  /videasy\.net/i,
+  /vidbinge\.dev/i,
+  /vidbolt\.net/i,
+  /smashystream/i,
 ];
 
 function bridge() {
@@ -207,8 +208,13 @@ export function isDirectMediaUrl(url) {
 }
 
 export function isNativePlayableUrl(url) {
-  if (!url || typeof url !== 'string') return false;
-  if (!/^https?:\/\//i.test(url)) return false;
+  if (!isDirectMediaUrl(url)) return false;
+  // Use the same complete iframe host contract as direct-source detection.
+  // Some providers use /movie/, not /embed/; launching them into Java yields an
+  // empty native queue and closes with "No video URL provided".
+  for (const pattern of EMBED_HOST_PATTERNS) {
+    if (pattern.test(url)) return false;
+  }
   // v3.17.42: embed pages (HTML iframes) are NOT native-playable — ExoPlayer
   // can't play an HTML page as video. These must go through the WebView player.
   if (/\/embed\//i.test(url)) return false;
@@ -267,57 +273,40 @@ export function nativePlayerControl(cmd, arg = 0) {
  * plain native path when the bridge is old or the channel is not DRM'd.
  */
 export function playInNativePlayerWithDrm(url, title, isLive, fallbackUrls, drm, headers, startPositionMs = 0) {
-  const api = bridge();
-  if (!api || !url) return false;
-  if (!isNativePlayableUrl(url)) return false;
-  const hasDrm = drm && Array.isArray(drm.keys) && drm.keys.length > 0;
-  const hasHeaders = headers && Object.keys(headers).length > 0;
-  if (!hasDrm && !hasHeaders) {
-    return playInNativePlayer(url, title, isLive, fallbackUrls, startPositionMs);
-  }
-  try {
-    const nativeFallbacks = Array.isArray(fallbackUrls)
-      ? fallbackUrls
-          .map(u => typeof u === 'string' ? u : u?.url)
-          .filter(u => u && u !== url && isNativePlayableUrl(u))
-      : [];
-    const payload = {};
-    if (hasDrm) payload.keys = drm.keys;
-    if (hasHeaders) payload.headers = headers;
-    const drmJson = JSON.stringify(payload);
-    // v3.17.51: when we carry a resume position AND headers/DRM, route through
-    // the full bridge method — playStreamWithDrm has no position param.
-    if (startPositionMs > 0 && typeof api.playLiveStreamWithChannelsAndDrm === 'function') {
-      api.playLiveStreamWithChannelsAndDrm(
-        String(url),
-        String(title || 'Live Channel'),
-        Boolean(isLive),
-        nativeFallbacks.length ? JSON.stringify(nativeFallbacks) : '',
-        Number(startPositionMs),
-        '',
-        0,
-        drmJson
-      );
-      nativePlaybackActive = true;
-      return true;
+  return playInNativePlayer(url, title, isLive, fallbackUrls, startPositionMs, null, 0, drm, headers);
+}
+
+// Metadata is keyed by exact media URL. Never copy a primary's Cookie/DRM to
+// unrelated mirrors. Header names are case-insensitive at both bridge ends.
+function mergeSourceHeaders(...layers) {
+  const values = new Map();
+  const canonical = { 'user-agent': 'User-Agent', referer: 'Referer', origin: 'Origin', cookie: 'Cookie' };
+  for (const layer of layers) {
+    if (!layer || typeof layer !== 'object') continue;
+    for (const [name, value] of Object.entries(layer)) {
+      if (value == null || value === '' || /[\r\n]/.test(name + String(value))) continue;
+      const key = name.toLowerCase();
+      values.set(key, [canonical[key] || name, String(value)]);
     }
-    if (typeof api.playStreamWithDrm === 'function') {
-      api.playStreamWithDrm(
-        String(url),
-        String(title || 'Live Channel'),
-        Boolean(isLive),
-        nativeFallbacks.length ? JSON.stringify(nativeFallbacks) : '',
-        drmJson
-      );
-      nativePlaybackActive = true;
-      return true;
-    }
-    // Old bridge: drop the DRM info and play what we can
-    return playInNativePlayer(url, title, isLive, fallbackUrls, startPositionMs);
-  } catch (error) {
-    console.warn('Native DRM player launch failed:', error);
-    return playInNativePlayer(url, title, isLive, fallbackUrls, startPositionMs);
   }
+  return Object.fromEntries(values.values());
+}
+
+function sourceMetadata(source) {
+  if (typeof source === 'string') return { url: source };
+  if (!source || typeof source.url !== 'string') return null;
+  const headers = mergeSourceHeaders({
+    ...(source.userAgent || source.useragent || source.user_agent ? { 'User-Agent': source.userAgent || source.useragent || source.user_agent } : {}),
+    ...(source.referer || source.referrer ? { Referer: source.referer || source.referrer } : {}),
+    ...(source.origin ? { Origin: source.origin } : {}),
+  }, source.drm?.headers, source.headers);
+  const keys = Array.isArray(source.keys) ? source.keys : source.drm?.keys;
+  return {
+    url: source.url,
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(Array.isArray(keys) && keys.length ? { keys } : {}),
+    ...(source.label || source.name || source.server ? { label: String(source.label || source.name || source.server) } : {}),
+  };
 }
 
 /** Mark native playback state (used by the player lifecycle bridges). */
@@ -327,88 +316,61 @@ export function setNativePlaybackActive(active) {
 
 export function playInNativePlayer(url, title, isLive, fallbackUrls = [], startPositionMs = 0, channels = null, channelIndex = 0, tappedDrm = null, tappedHeaders = null) {
   const api = bridge();
-  if (!api || !url) return false;
-  if (!isNativePlayableUrl(url)) return false;
+  const primary = sourceMetadata(url);
+  if (!api || !primary || !isNativePlayableUrl(primary.url)) return false;
+  url = primary.url;
   try {
-    // Only native-playable URLs belong in the hardware player's failover queue.
-    // Embed/iframe sources are served by the React WebView layer, not ExoPlayer.
-    const nativeFallbacks = Array.isArray(fallbackUrls)
-      ? fallbackUrls
-          .map(u => typeof u === 'string' ? u : u?.url)
-          .filter(u => u && u !== url && isNativePlayableUrl(u))
-      : [];
-
-    const urlsJson = nativeFallbacks.length > 0
-      ? JSON.stringify(nativeFallbacks)
-      : '';
-
-    // v3.12.75: pass the full channel list so the native player's UP/DOWN
-    // channel zapping, Ch+/Ch- and the channel drawer actually have channels
-    // to switch between. The Java bridge playLiveStreamWithChannels() exists
-    // but was never called — the list was built in App.jsx and dropped here.
-    if (Array.isArray(channels) && channels.length > 0 && typeof api.playLiveStreamWithChannels === 'function') {
-      const channelsJson = JSON.stringify(channels);
-      // v3.17.15: the tapped channel may carry ClearKey + headers (jio Cookie)
-      // — forward them so the native player opens DRM channels directly.
-      // Prefer the explicit tapped-item DRM (channelIndex can mismatch when
-      // the tap came from a rail that isn't liveItems).
-      const cur = channels[channelIndex] || {};
-      const effDrm = (tappedDrm && Array.isArray(tappedDrm.keys) && tappedDrm.keys.length > 0) ? tappedDrm
-        : (cur.drm && Array.isArray(cur.drm.keys) && cur.drm.keys.length > 0) ? cur.drm : null;
-      const effHdrs = (tappedHeaders && Object.keys(tappedHeaders).length > 0) ? tappedHeaders
-        : (cur.headers && Object.keys(cur.headers).length > 0) ? cur.headers : null;
-      const drmJson = (effDrm || effHdrs)
-        ? JSON.stringify({ ...(effDrm ? { keys: effDrm.keys } : {}), ...(effHdrs ? { headers: effHdrs } : {}) })
-        : '';
-      if (drmJson && typeof api.playLiveStreamWithChannelsAndDrm === 'function') {
-        api.playLiveStreamWithChannelsAndDrm(
-          String(url),
-          String(title || (isLive ? 'Live Channel' : 'Video Stream')),
-          Boolean(isLive),
-          urlsJson,
-          Number(startPositionMs) || 0,
-          channelsJson,
-          Number(channelIndex) || 0,
-          drmJson
-        );
-        nativePlaybackActive = true;
-        return true;
-      }
-      api.playLiveStreamWithChannels(
-        String(url),
-        String(title || (isLive ? 'Live Channel' : 'Video Stream')),
-        Boolean(isLive),
-        urlsJson,
-        Number(startPositionMs) || 0,
-        channelsJson,
-        Number(channelIndex) || 0
-      );
-      nativePlaybackActive = true;
-      return true;
+    const sourcesByUrl = new Map();
+    for (const raw of Array.isArray(fallbackUrls) ? fallbackUrls : []) {
+      const source = sourceMetadata(raw);
+      if (!source || !isNativePlayableUrl(source.url)) continue;
+      const previous = sourcesByUrl.get(source.url);
+      sourcesByUrl.set(source.url, { ...previous, ...source, headers: mergeSourceHeaders(previous?.headers, source.headers) });
     }
+    // Match by exact URL, not channelIndex (a filtered rail can have another index).
+    const cur = Array.isArray(channels) ? channels.find(ch => ch?.url === url) || {} : {};
+    const channelMetadata = sourceMetadata({ ...cur, url });
+    const selected = sourcesByUrl.get(url) || {};
+    const headers = mergeSourceHeaders(channelMetadata?.headers, tappedDrm?.headers, tappedHeaders, selected.headers, primary.headers);
+    const keys = primary.keys || selected.keys || tappedDrm?.keys || channelMetadata?.keys;
+    const first = { ...selected, ...primary,
+      ...(Object.keys(headers).length ? { headers } : {}),
+      ...(Array.isArray(keys) && keys.length ? { keys } : {}),
+    };
+    sourcesByUrl.delete(url);
+    const sources = [first, ...sourcesByUrl.values()];
+    const nativeFallbacks = sources.slice(1).map(source => source.url);
+    const urlsJson = nativeFallbacks.length ? JSON.stringify(nativeFallbacks) : '';
+    const channelsJson = Array.isArray(channels) && channels.length ? JSON.stringify(channels) : '';
+    const hasMetadata = sources.some(source => source.keys?.length || Object.keys(source.headers || {}).length);
+    // Additive payload on the existing bridge: old receivers still see the primary
+    // keys/headers and a plain URL fallback list; the upgraded native receiver also
+    // sees exact per-source metadata. MainActivity forwards this string verbatim.
+    const drmJson = hasMetadata ? JSON.stringify({
+      ...(first.keys ? { keys: first.keys } : {}),
+      ...(first.headers ? { headers: first.headers } : {}), sources,
+    }) : '';
+    const position = !isLive && Number.isFinite(Number(startPositionMs)) ? Math.max(0, Number(startPositionMs)) : 0;
+    const label = String(title || (isLive ? 'Live Channel' : 'Video Stream'));
 
-    if (typeof api.playStreamWithFallbacksAndPosition === 'function') {
-      api.playStreamWithFallbacksAndPosition(
-        String(url),
-        String(title || (isLive ? 'Live Channel' : 'Video Stream')),
-        Boolean(isLive),
-        urlsJson,
-        Number(startPositionMs) || 0
-      );
-      nativePlaybackActive = true;
-      return true;
+    if (drmJson && typeof api.playLiveStreamWithChannelsAndDrm === 'function') {
+      api.playLiveStreamWithChannelsAndDrm(String(url), label, Boolean(isLive), urlsJson,
+        position, channelsJson, Number(channelIndex) || 0, drmJson);
+    } else if (drmJson && typeof api.playStreamWithDrm === 'function' && position === 0 && !channelsJson) {
+      api.playStreamWithDrm(String(url), label, Boolean(isLive), urlsJson, drmJson);
+    } else if (drmJson) {
+      // Silently dropping required authentication/DRM would launch a broken stream.
+      return false;
+    } else if (channelsJson && typeof api.playLiveStreamWithChannels === 'function') {
+      api.playLiveStreamWithChannels(String(url), label, Boolean(isLive), urlsJson,
+        position, channelsJson, Number(channelIndex) || 0);
+    } else if (typeof api.playStreamWithFallbacksAndPosition === 'function') {
+      api.playStreamWithFallbacksAndPosition(String(url), label, Boolean(isLive), urlsJson, position);
+    } else if (typeof api.playStreamWithFallbacks === 'function') {
+      api.playStreamWithFallbacks(String(url), label, Boolean(isLive), urlsJson);
+    } else {
+      api.playStream(String(url), label, Boolean(isLive));
     }
-    if (typeof api.playStreamWithFallbacks === 'function') {
-      api.playStreamWithFallbacks(
-        String(url),
-        String(title || (isLive ? 'Live Channel' : 'Video Stream')),
-        Boolean(isLive),
-        urlsJson
-      );
-      nativePlaybackActive = true;
-      return true;
-    }
-    api.playStream(String(url), String(title || (isLive ? 'Live Channel' : 'Video Stream')), Boolean(isLive));
     nativePlaybackActive = true;
     return true;
   } catch (error) {

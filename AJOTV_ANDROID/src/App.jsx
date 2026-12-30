@@ -12,6 +12,7 @@ import { getBingrAnimeDeep } from './api/bingr';
 import { getTamilmvLatest } from './api/tamilmv';
 import { getAddonCatalogs, getAddonStreams } from './api/stremio';
 import { GoogleTVHeader } from './components/GoogleTVHeader';
+import { RegionalBrowseView } from './components/RegionalBrowseView';
 import { HeroBanner } from './components/HeroBanner';
 import { OtaBanner } from './components/OtaBanner';
 import { SplashScreen } from './components/SplashScreen';
@@ -404,7 +405,7 @@ export default function App() {
   }, [liveLoaded, loadLiveTV]);
   // User opened the Live TV tab before the lazy tick fired — load immediately.
   useEffect(() => {
-    if (activeTab === 'live' && !liveLoaded) loadLiveTV();
+    if ((activeTab === 'live' || activeTab === 'regional') && !liveLoaded) loadLiveTV();
   }, [activeTab, liveLoaded, loadLiveTV]);
 
   useEffect(() => {
@@ -1122,6 +1123,11 @@ export default function App() {
                 isLive={true}
                 onSelectItem={handleItemClick}
               />
+            )}
+
+            {/* 🌍 REGIONAL TAB — language picker grid (v3.17.64) */}
+            {activeTab === 'regional' && (
+              <RegionalBrowseView liveItems={marathiItems} onSelectItem={handleItemClick} />
             )}
 
             {/* 🎬 MOVIES TAB */}

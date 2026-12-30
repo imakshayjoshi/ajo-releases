@@ -110,8 +110,37 @@ const TMDB_GENRE_MAP = {
   10764: 'Reality', 10765: 'Sci-Fi & Fantasy', 10766: 'Soap',
   10767: 'Talk', 10768: 'War & Politics',
 };
+// v3.17.59: Adult content filter — NEVER show adult/porn items (user rule)
+function isAdultTmdb(item) {
+  if (!item) return false;
+  // TMDB adult flag
+  if (item.adult === true) return true;
+
+  const title = String(item.title || item.name || '').toLowerCase();
+  const desc = String(item.overview || '').toLowerCase();
+  const allText = [title, desc].join(' ');
+
+  // Known adult titles/keywords (Indonesian + English)
+  const adultKeywords = [
+    'tante siska', 'tante girang', 'bokep', 'memek', 'kontol', 'ngentot', 'colmek',
+    'porn', 'xxx', 'adult', 'erotic', 'sex', 'nude', 'naked', 'uncensored',
+    'jav', 'av idol', 'hentai', 'ecchi', 'softcore', 'hardcore',
+    'blue film', 'bokep indo', 'video mesum', 'film dewasa',
+    'lonte', 'pelacur', 'sundal', 'binal', 'cabul', 'mesum'
+  ];
+
+  for (const kw of adultKeywords) {
+    if (allText.includes(kw)) return true;
+  }
+
+  return false;
+}
+
 export function normalizeTmdb(item, mediaType) {
   if (!item || (!item.title && !item.name)) return null;
+  // v3.17.59: Adult content filter — NEVER show adult/porn items (user rule)
+  if (isAdultTmdb(item)) return null;
+
   const isTv = mediaType === 'tv' || Boolean(item.first_air_date);
   const title = item.title || item.name || '';
   const date = item.release_date || item.first_air_date || '';
@@ -159,18 +188,84 @@ export async function getTmdbIndianMovies(page = 1) {
   const data = await tmdb('/discover/movie', {
     with_original_language: 'hi',
     sort_by: 'popularity.desc',
-    page
+    page,
+    include_adult: false
   });
   const items = (data?.results || []).map(r => normalizeTmdb(r, 'movie')).filter(Boolean);
   if (items.length) cacheSet(key, items);
   return items;
 }
 
+/**
+ * v3.17.64: language-category loaders. Every FMHY stream aggregator pulls from
+ * TMDB, so the real content + language metadata lives there. This returns the
+ * top titles for a given original-language code (hi/mr/ta/te/bn/kn/ml/pa/gu/ur/as).
+ * Used by the Language category tabs so elder users find regional content fast.
+ */
+export async function getTmdbByLanguage(langCode, kind = 'movie', page = 1) {
+  const key = `lang_${langCode}_${kind}_${page}`;
+  let cached = cacheGet(key);
+  if (cached) return cached;
+  const data = await tmdb(`/discover/${kind}`, {
+    with_original_language: langCode,
+    sort_by: 'popularity.desc',
+    page,
+    include_adult: false
+  });
+  const items = (data?.results || []).map(r => normalizeTmdb(r, kind)).filter(Boolean);
+  if (items.length) cacheSet(key, items);
+  return items;
+}
+
+/** Fetch titles tagged by a streaming provider for India (TMDB/JustWatch availability metadata). */
+export async function getTmdbByProvider(providerId, kind = 'movie', page = 1) {
+  const key = `provider_${providerId}_${kind}_${page}_IN`;
+  let cached = cacheGet(key);
+  if (cached) return cached;
+  const data = await tmdb(`/discover/${kind}`, {
+    with_watch_providers: String(providerId),
+    watch_region: 'IN',
+    with_watch_monetization_types: 'flatrate|free|ads',
+    sort_by: 'popularity.desc',
+    page,
+    include_adult: false
+  });
+  const items = (data?.results || []).map(r => normalizeTmdb(r, kind)).filter(Boolean);
+  if (items.length) cacheSet(key, items);
+  return items;
+}
+
+export async function getTmdbProviders(kind = 'movie') {
+  const key = `providers_IN_${kind}`;
+  let cached = cacheGet(key);
+  if (cached) return cached;
+  const data = await tmdb(`/watch/providers/${kind}`, { watch_region: 'IN', language: 'en-US' });
+  const providers = Array.isArray(data?.results) ? data.results : [];
+  if (providers.length) cacheSet(key, providers);
+  return providers;
+}
+
+/** Deep loader for language categories — walks pages so the grid fills progressively. */
+export async function getTmdbByLanguageDeep(langCode, kind = 'movie', maxPages = 15, onPage = null) {
+  const all = [];
+  const BATCH = 5;
+  for (let start = 1; start <= maxPages; start += BATCH) {
+    const pages = [];
+    for (let p = start; p < start + BATCH && p <= maxPages; p++) {
+      pages.push(getTmdbByLanguage(langCode, kind, p));
+    }
+    const results = await Promise.all(pages);
+    results.forEach(r => all.push(...r));
+    if (onPage) onPage(all.slice(0, all.length));
+  }
+  return all;
+}
+
 export async function getTmdbTrending(mediaType = 'all', window = 'week') {
   const key = `trend_${mediaType}_${window}`;
   let cached = cacheGet(key);
   if (cached) return cached;
-  const data = await tmdb(`/trending/${mediaType}/${window}`);
+  const data = await tmdb(`/trending/${mediaType}/${window}`, { include_adult: false });
   const items = (data?.results || []).map(r => normalizeTmdb(r, r.media_type || mediaType)).filter(Boolean);
   if (items.length) cacheSet(key, items);
   return items;
@@ -180,7 +275,7 @@ export async function getTmdbCatalog(kind = 'movie', list = 'popular', page = 1)
   const key = `cat_${kind}_${list}_${page}`;
   let cached = cacheGet(key);
   if (cached) return cached;
-  const data = await tmdb(`/discover/${kind}`, { sort_by: `popularity.desc`, page });
+  const data = await tmdb(`/discover/${kind}`, { sort_by: `popularity.desc`, page, include_adult: false });
   const items = (data?.results || []).map(r => normalizeTmdb(r, kind)).filter(Boolean);
   if (items.length) cacheSet(key, items);
   return items;
@@ -221,7 +316,7 @@ export async function getTmdbSimilar(tmdbId, mediaType = 'movie') {
   const key = `sim_${mediaType}_${tmdbId}`;
   let cached = cacheGet(key);
   if (cached) return cached;
-  const data = await tmdb(`/${mediaType}/${tmdbId}/recommendations`);
+  const data = await tmdb(`/${mediaType}/${tmdbId}/recommendations`, { include_adult: false });
   const items = (data?.results || [])
     .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
     .map(r => normalizeTmdb(r, mediaType))
